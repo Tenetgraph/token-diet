@@ -9,7 +9,18 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/tokendiet.py\" hook"
           }
         ],
-        "description": "Token Diet: inject the conciseness directive in treatment sessions"
+        "description": "Token Diet: record when the experiment started"
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/tokendiet.py\" hook"
+          }
+        ],
+        "description": "Token Diet: inject the conciseness directive on treated turns"
       }
     ]
   }

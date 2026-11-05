@@ -1,13 +1,17 @@
 """Token Diet: nudge Claude Code to be concise, then measure whether it worked.
 
-Every session is coin-flipped from its id: half get a conciseness directive
-injected at SessionStart, half get nothing. Both are measured identically by
-reading Claude Code's own transcripts, so the baseline is your own untreated
-sessions.
+Randomization is per turn, not per session: each prompt is coin-flipped from its
+text, and treated turns get a conciseness directive injected before the model
+answers. Every session therefore contains both arms, so the comparison is paired
+within a session and controls for task, project and model.
 
-Measurement reads transcripts live rather than waiting for a session to end.
-A session that stays open for days still counts, which matters because the
-long sessions are the expensive ones.
+That pairing is what makes this fast. Comparing whole sessions means fighting the
+enormous variance between one task and another, which takes dozens of sessions to
+average out. Comparing turns inside one session does not.
+
+One honest caveat, stated in the report too: an injected directive stays in the
+context window, so later untreated turns have still seen it. That contamination
+only ever shrinks the measured gap, which makes the result a lower bound.
 
 Local only. Nothing leaves the machine.
 """
@@ -24,12 +28,14 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parent
 PROJECTS = Path.home() / ".claude" / "projects"
-GATE = 30  # sessions per arm before any number is shown
+#: Turns per arm before a session can contribute a paired estimate.
+MIN_ARM_TURNS = 6
+#: Qualifying sessions before any number is shown.
+GATE = 10
 BOOT = 4000
-#: First line of the directive. Its presence in an ``attachment`` record proves
-#: the SessionStart injection actually reached the model. Matching only on
-#: attachments matters: a session that merely *discusses* the directive (such as
-#: one editing this repo) carries the same text in ordinary assistant output.
+#: First line of the directive. Its presence in an ``attachment`` record marks the
+#: turn that follows as treated. Matching only attachments matters: a session that
+#: merely *discusses* the directive carries the same text in ordinary output.
 INJECTED_MARKER = "Keep this session token-efficient"
 
 
@@ -38,9 +44,9 @@ def directive():
     return text, hashlib.sha256(text.encode()).hexdigest()[:8]
 
 
-def arm(session_id):
-    digest = hashlib.sha256(session_id.encode()).hexdigest()
-    return "treatment" if int(digest[:8], 16) % 2 else "control"
+def arm(key):
+    """Deterministic 50/50 split of any string. No stored state to lose."""
+    return "treatment" if int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) % 2 else "control"
 
 
 def state_dir():
@@ -61,11 +67,8 @@ def ts(value):
 
 
 def installed_at():
-    """When the experiment started. Sessions older than this were never randomized."""
     path = state_dir() / "installed_at.txt"
-    if not path.exists():
-        return None
-    return ts(path.read_text(encoding="utf-8").strip())
+    return ts(path.read_text(encoding="utf-8").strip()) if path.exists() else None
 
 
 def ensure_installed_at():
@@ -78,9 +81,8 @@ def started_at(transcript_path, limit=200):
     """Session start time: the first parseable ``timestamp`` in the transcript.
 
     The opening record is not reliably timestamped — ``last-prompt`` and
-    ``ai-title`` rows carry no ``timestamp`` key — so scan forward a little
-    rather than trusting line one. Returns None when no stamp is found, which
-    callers must treat as unknown, never as recent.
+    ``ai-title`` rows carry no ``timestamp`` key — so scan forward rather than
+    trusting line one. None means unknown, which callers must never read as recent.
     """
     with open(transcript_path, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
@@ -97,9 +99,15 @@ def started_at(transcript_path, limit=200):
 
 
 def parse(transcript_path, session_id):
-    """Stream one transcript. Returns a session record, or None if it has no turns."""
-    outs, models, cost, unknown, injected = [], Counter(), None, False, False
-    seen = set()
+    """Stream one transcript, splitting assistant turns into treated and untreated.
+
+    Records arrive in order, and an injected directive appears as an ``attachment``
+    just before the assistant turn it shaped, so a pending flag assigns it to the
+    next turn. Assistant records are deduplicated on ``message.id``: real
+    transcripts repeat roughly 40% of them, which would otherwise inflate counts.
+    """
+    inj, ctl, models, cost, unknown = [], [], Counter(), None, False
+    pending, seen = False, set()
     with open(transcript_path, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
             if i > 500_000:
@@ -113,31 +121,30 @@ def parse(transcript_path, session_id):
                 cost = rec.get("totalCostUSD")
                 unknown = bool(rec.get("hasUnknownModelCost"))
             elif kind == "attachment":
-                if not injected and INJECTED_MARKER in json.dumps(rec):
-                    injected = True
+                if not pending and INJECTED_MARKER in json.dumps(rec):
+                    pending = True
             elif kind == "assistant" and not rec.get("isSidechain"):
                 if rec.get("sessionId") not in (None, session_id):
                     continue  # resumed transcript carrying another session
                 msg = rec.get("message") or {}
                 mid = msg.get("id")
                 if mid in seen:
-                    continue  # retried request
+                    continue  # retried or repeated record
                 if mid:
                     seen.add(mid)
-                outs.append((msg.get("usage") or {}).get("output_tokens") or 0)
+                out = (msg.get("usage") or {}).get("output_tokens") or 0
+                (inj if pending else ctl).append(out)
+                pending = False
                 if msg.get("model"):
                     models[msg["model"]] += 1
-    if not outs:
+    if not inj and not ctl:
         return None
     return {
-        "v": 2,
+        "v": 3,
         "sid": hashlib.sha256(session_id.encode()).hexdigest()[:16],
-        "arm": arm(session_id),
-        "injected": injected,
         "model": models.most_common(1)[0][0] if models else None,
-        "turns": len(outs),
-        "out_median": statistics.median(outs),
-        "out_sum": sum(outs),
+        "inj": inj,
+        "ctl": ctl,
         "cost_usd": None if unknown else cost,
     }
 
@@ -146,9 +153,8 @@ def scan():
     """Parse every session transcript started after install. Returns (rows, skipped).
 
     ``projects/*/*.jsonl`` matches main-session transcripts only; subagent
-    transcripts live one level deeper under ``<session>/subagents/`` and are
-    excluded by the glob, which is what we want since sidechain traffic never
-    sees the injected directive.
+    transcripts live a level deeper under ``<session>/subagents/`` and are excluded
+    by the glob, which is right since sidechain turns never see the injection.
     """
     since = installed_at()
     if since is None:
@@ -164,8 +170,8 @@ def scan():
             stat = path.stat()
         except OSError:
             continue
-        # Hashed so the cache never stores a path, which would leak project
-        # and directory names the records themselves deliberately omit.
+        # Hashed so the cache never stores a path, which would leak project and
+        # directory names the records themselves deliberately omit.
         key = hashlib.sha256(str(path).encode()).hexdigest()[:16]
         stamp = [stat.st_size, int(stat.st_mtime)]
         hit = cache.get(key)
@@ -178,9 +184,8 @@ def scan():
             continue
         try:
             began = started_at(path)
-            # Fail closed on unknown age. A session that started before the
-            # install was never randomized, so counting it would turn the
-            # experiment into a confounded before/after comparison.
+            # Fail closed on unknown age. A session predating the install was never
+            # randomized, so counting it would make this a confounded before/after.
             if began is None or began < since:
                 fresh[key] = {"stamp": stamp, "rec": None, "skipped": 1}
                 skipped += 1
@@ -199,16 +204,24 @@ def scan():
 
 
 def cmd_hook():
-    """Inject the directive on SessionStart. Must always exit 0 with clean stdout."""
+    """Record the install time, and inject on treated turns. Always exits 0."""
     try:
         event = json.load(sys.stdin)
         session_id = event.get("session_id") or ""
-        if not session_id or event.get("hook_event_name") != "SessionStart":
+        name = event.get("hook_event_name")
+        if not session_id:
             return
-        ensure_installed_at()
-        if arm(session_id) == "treatment":
-            text, _ = directive()
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
+        if name == "SessionStart":
+            ensure_installed_at()
+        elif name == "UserPromptSubmit":
+            ensure_installed_at()
+            # Keyed on the prompt so the split is deterministic and needs no
+            # per-session counter: the same prompt always lands in the same arm.
+            if arm(f"{session_id}:{event.get('prompt') or ''}") == "treatment":
+                text, _ = directive()
+                print(
+                    json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}})
+                )
     except Exception:  # nosec B110 # a measurement hook must never break the user's session
         pass
 
@@ -219,20 +232,28 @@ def effect(treat, ctrl):
     return None if base == 0 else statistics.median(treat) / base - 1.0
 
 
-def boot_ci(treat, ctrl, n=BOOT, seed=0x5EED):
-    rng = random.Random(seed)  # nosec B311 # statistical resampling, not security
-    draws = []
-    for _ in range(n):
-        got = effect(
-            [treat[rng.randrange(len(treat))] for _ in treat],
-            [ctrl[rng.randrange(len(ctrl))] for _ in ctrl],
-        )
-        if got is not None:
-            draws.append(got)
-    if not draws:
+def paired(rows):
+    """One within-session effect per qualifying session.
+
+    The session stays the unit of analysis, so observations remain independent,
+    but each session's estimate is already controlled for its own task and model.
+    """
+    out = []
+    for r in rows:
+        if len(r["inj"]) >= MIN_ARM_TURNS and len(r["ctl"]) >= MIN_ARM_TURNS:
+            got = effect(r["inj"], r["ctl"])
+            if got is not None:
+                out.append(got)
+    return out
+
+
+def boot_ci(values, n=BOOT, seed=0x5EED):
+    """Percentile interval for the median of per-session effects."""
+    if not values:
         return None
-    draws.sort()
-    return draws[int(0.025 * len(draws))], draws[int(0.975 * len(draws))]
+    rng = random.Random(seed)  # nosec B311 # statistical resampling, not security
+    draws = sorted(statistics.median([values[rng.randrange(len(values))] for _ in values]) for _ in range(n))
+    return draws[int(0.025 * n)], draws[int(0.975 * n)]
 
 
 def say(x):
@@ -246,15 +267,6 @@ def signed(x):
     return "0%" if v == 0 else f"{v:+d}%"
 
 
-def measure(treat, ctrl, field):
-    a = [r[field] for r in treat if r.get(field) is not None]
-    b = [r[field] for r in ctrl if r.get(field) is not None]
-    if len(a) < GATE or len(b) < GATE:
-        return None
-    point, ci = effect(a, b), boot_ci(a, b)
-    return None if point is None or ci is None else (point, ci)
-
-
 def cmd_report():
     rows, skipped = scan()
     print(render(rows, skipped))
@@ -264,91 +276,64 @@ def render(rows, skipped=0):
     text, version = directive()
     if installed_at() is None:
         return "Token Diet — not started yet. Open a new Claude Code session to begin."
-    # A treatment session with no injection record means the hook did not run.
-    broken = [r for r in rows if r["arm"] == "treatment" and not r.get("injected")]
-    rows = [r for r in rows if not (r["arm"] == "treatment" and not r.get("injected"))]
-
-    notes = []
-    if skipped:
-        notes.append(f"{skipped} session(s) predate the install and are excluded.")
-    if broken:
-        notes.append(f"{len(broken)} treatment session(s) excluded: the directive never reached the model.")
-    tail = "\n\n" + "\n".join(notes) if notes else ""
-
+    tail = f"\n\n{skipped} session(s) predate the install and are excluded." if skipped else ""
     if not rows:
         return (
             "Token Diet — no sessions measured yet. Open a new Claude Code session; "
-            "this one is counted as soon as it has a reply."
+            "it counts as soon as it has a few turns."
         ) + tail
 
     models = Counter(r["model"] for r in rows if r.get("model"))
     model = models.most_common(1)[0][0] if models else "unknown"
     rows = [r for r in rows if r.get("model") == model]
-    treat = [r for r in rows if r["arm"] == "treatment"]
-    ctrl = [r for r in rows if r["arm"] == "control"]
+    effects = paired(rows)
+    turns = sum(len(r["inj"]) + len(r["ctl"]) for r in rows)
     out = []
 
-    if len(treat) < GATE or len(ctrl) < GATE:
+    if len(effects) < GATE:
+        done = min(len(effects), GATE)
+        bar = "#" * (done * 10 // GATE) + "-" * (10 - done * 10 // GATE)
         out.append("Token Diet — not enough data yet\n")
-        for label, group in (("treatment", treat), ("control", ctrl)):
-            done = min(len(group), GATE)
-            bar = "#" * (done * 10 // GATE) + "-" * (10 - done * 10 // GATE)
-            out.append(f"  {label:<10} [{bar}] {len(group)}/{GATE} sessions")
+        out.append(f"  [{bar}] {len(effects)}/{GATE} sessions with enough turns in both arms")
+        out.append(f"  {len(rows)} session(s) seen, {turns} turns measured")
         out.append(
-            f"\nWe will not show you an estimate yet. With fewer than {GATE} sessions"
-            "\nper arm, any number we printed would be noise."
+            f"\nA session contributes once it has {MIN_ARM_TURNS} turns in each arm."
+            f"\nWe will not show an estimate below {GATE} of them — it would be noise."
             f"\n\nDirective in use (d:{version}):\n\n{text}"
         )
         return "\n".join(out) + tail
 
-    n = min(len(treat), len(ctrl))
-    tier = "preliminary" if n < 100 else "measured" if n < 300 else "well-powered"
-    out.append(f"Token Diet — {tier} ({len(treat)} treatment / {len(ctrl)} control sessions, {model})")
-    out.append("Negative numbers mean less spend. Ranges are 95% intervals.\n")
-
-    results = {}
-    for label, field in (
-        ("Output per assistant turn", "out_median"),
-        ("Turns per session", "turns"),
-        ("API-equivalent cost per session", "cost_usd"),
-    ):
-        got = measure(treat, ctrl, field)
-        results[field] = got
-        if got is None:
-            out.append(f"  {label:<33} not enough data")
-            continue
-        point, (lo, hi) = got
-        out.append(f"  {label:<33} {say(point):<12} (range: {signed(lo)} to {signed(hi)})")
-
-    primary, guard = results["out_median"], results["turns"]
+    point = statistics.median(effects)
+    lo, hi = boot_ci(effects)
+    tier = "preliminary" if len(effects) < 30 else "measured" if len(effects) < 100 else "well-powered"
+    out.append(f"Token Diet — {tier} ({len(effects)} paired sessions, {turns} turns, {model})")
+    out.append("Each session compares its own treated turns against its own untreated ones.\n")
+    out.append(f"  Output per assistant turn   {say(point):<12} (range: {signed(lo)} to {signed(hi)})")
     out.append("")
-    if primary is None:
-        out.append("No estimate for the primary metric yet.")
-    elif primary[1][1] < 0:
-        out.append("Output per turn is genuinely lower: the whole plausible range is below zero.")
-        if primary[1][1] - primary[1][0] > 0.15:
+
+    if hi < 0:
+        out.append("Treated turns are genuinely shorter: the whole plausible range is below zero.")
+        if hi - lo > 0.15:
             out.append("The range is wide, so trust the direction more than the exact size.")
-        if guard and guard[1][0] > 0:
-            out.append(
-                "\nBut turns per session went up, so the per-turn saving may not"
-                "\nreach your session total. Treat this as inconclusive overall."
-            )
-    elif primary[1][0] > 0:
+    elif lo > 0:
         out.append(
-            "On your sessions the directive INCREASED output per turn. It is not"
-            "\nhelping you. Disable it from the /plugin menu."
+            "On your sessions the directive made responses LONGER. It is not helping"
+            "\nyou. Disable it from the /plugin menu."
         )
     else:
         out.append(
-            "We can't tell whether this helped you. The range includes zero, which"
-            "\nis consistent with no effect. Keep collecting data, or turn it off."
+            "We can't tell whether this helped you. The range includes zero, which is\nconsistent with no effect."
         )
 
+    spend = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
     out.append(
-        f"\nThe directive itself costs ~{len(text) // 4} tokens per treatment "
-        "session,\nalready included above. Cost is API-equivalent; subscription "
-        "plans do\nnot bill per token. Open sessions are included as they stand. "
-        "Measured\non this machine only."
+        "\nRead this as a lower bound. An injected directive stays in the context"
+        "\nwindow, so later untreated turns have still seen it, and that only ever"
+        "\nshrinks the gap. The real effect is at least this large."
+        f"\n\nThe directive costs ~{len(text) // 4} tokens on each treated turn."
+        " Because both arms\nshare a session, cost per arm is not separable; "
+        f"total API-equivalent spend\nacross these sessions was ${sum(spend):.2f}."
+        " Turn count per session is not a\nguardrail in this design. Measured on this machine only."
     )
     return "\n".join(out) + tail
 

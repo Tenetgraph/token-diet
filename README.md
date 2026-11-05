@@ -8,29 +8,22 @@ thriftier, you never find out. Token Diet runs a real experiment on your own mac
 
 ## How it works
 
-Every session is coin-flipped from its session id:
+Randomization happens **per turn**, not per session. Each prompt is coin-flipped from
+its own text:
 
-- **Treatment (~50%)** — a short conciseness directive is injected at session start.
-- **Control (~50%)** — nothing is injected.
+- **Treated turns (~50%)** get a short conciseness directive injected before Claude answers.
+- **Untreated turns** get nothing.
 
-Both arms are measured identically from Claude Code's own transcripts, which record
-per-message token usage and a per-model cost figure. `/token-diet` compares the two
-groups.
+Every session therefore contains both arms, and each session is compared against
+*itself*. That matters: the biggest source of noise in this kind of measurement is
+that one task simply isn't like another. Comparing turns inside a single session
+removes task, project, and model differences for free, which is why this needs about
+10 sessions rather than the ~60 a session-level comparison would require.
 
-Measurement reads transcripts **live**, so a session counts as soon as it has a reply
-and keeps counting as it grows. It does not wait for you to close anything — which
-matters, because if measurement only happened at session close it would quietly
+Measurement reads Claude Code's own transcripts **live**, so a session counts as soon
+as it has enough turns and keeps counting as it grows. It never waits for you to close
+anything — which matters, because measuring only at session close would quietly
 exclude your longest-running sessions, and those are the expensive ones.
-
-The directive's arrival is verified rather than assumed: a treatment session that
-somehow never received it is excluded and reported, not counted as treated.
-
-So the baseline is **your own untreated sessions, collected concurrently** — not a
-published average, not a guess, and not a before/after comparison that would be
-confounded by whatever else changed in your week.
-
-Yes, this means half your sessions deliberately don't get the directive. That is the
-price of knowing whether it works at all.
 
 ## Install
 
@@ -45,26 +38,36 @@ Then run `/token-diet` any time to see the report.
 
 ## What the report says
 
-Nothing, at first. Below 30 sessions per arm it shows a progress bar and refuses to
-print an estimate, because at that sample size any number would be noise.
+Nothing, at first. A session contributes an estimate once it has **6 turns in each
+arm**, and the report shows no number until **10 such sessions** exist. Below that, any
+figure would be noise, so it shows a progress bar instead.
 
-Past the gate it reports three things, each with a 95% interval:
+Past the gate it reports one metric with a 95% interval: **median output tokens per
+assistant turn**, computed within each session and then pooled across sessions.
 
-| Metric | Why |
-|---|---|
-| **Output tokens per assistant turn** | Primary. What the directive directly targets. Median, so one giant summary turn doesn't dominate. |
-| **Turns per session** | Guardrail. Conciseness can backfire by causing clarification round-trips. A per-turn win with a turn-count regression is reported as inconclusive, not as a win. |
-| **API-equivalent cost per session** | The headline. Taken from Claude Code's own cost accounting, not a pricing table we maintain. |
-
-If the result is null, it says so. If the directive made things **worse** on your
+If the result is null, it says so. If the directive made responses **longer** on your
 sessions, it says that too, and tells you how to turn it off. That branch is tested.
 
-## Claude Desktop
+## Read the number as a lower bound
 
-Desktop has no hook system and exposes no token counts, so neither the injection nor
-the measurement can be automated there. [`desktop/`](desktop/README.md) has a
-paste-in version of the directive and an explanation of why that's the best available
-option.
+An injected directive stays in the context window. A turn treated at prompt 5 is still
+visible at prompt 6, so later untreated turns have *also* seen it. This contamination
+can only shrink the measured gap, never inflate it — so the true effect is at least as
+large as what's reported. The report says this too.
+
+This is the main cost of the per-turn design, and it's a deliberate trade: a
+conservative estimate you can get in a day beats an unbiased one that needs two months.
+
+## What this design cannot measure
+
+Being explicit, since these were real losses:
+
+- **Cost split by arm.** Claude Code reports cost per *session*, not per turn. When both
+  arms share a session, dollars can't be attributed to either. The report shows total
+  API-equivalent spend as context, never as an effect.
+- **Turns per session.** A session-level design can detect "conciseness backfired by
+  causing extra round-trips." A within-session design cannot, because both arms live in
+  the same conversation.
 
 ## Privacy
 
@@ -77,16 +80,20 @@ Local only. There is no network code in this plugin.
 
 ## Limitations
 
-- You need roughly 60 sessions (30 per arm) before any number appears. At 30/arm only
-  effects around 40% are reliably detectable; precision improves as you keep working.
+- Only sessions started after install count. Earlier sessions were never randomized, so
+  including them would turn this into a confounded before/after comparison. A session
+  whose age can't be established is excluded too.
 - Only your dominant model is compared, since token economics differ per model.
 - "API-equivalent cost" is Anthropic's per-token figure. On Pro/Max subscriptions there
-  is no marginal per-token charge, so treat it as a consistent yardstick, not a bill.
-- Only sessions started after install count. Earlier sessions were never randomized,
-  so including them would turn the experiment into a confounded before/after
-  comparison. A session whose age can't be established is excluded too.
-- Open sessions are measured as they stand, so their numbers move as they grow.
+  is no marginal per-token charge, so treat it as a yardstick, not a bill.
+- Short sessions never qualify. A session needs 12+ turns to contribute.
 - Results describe your sessions on your machine. They don't generalise to your team.
+
+## Claude Desktop
+
+Desktop has no hook system and exposes no token counts, so neither the injection nor
+the measurement can be automated there. [`desktop/`](desktop/README.md) has a paste-in
+version of the directive and an explanation of why that's the best available option.
 
 ## Uninstall
 
