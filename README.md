@@ -51,6 +51,13 @@ Past the gate it reports three things, each with a 95% interval:
 If the result is null, it says so. If the directive made things **worse** on your
 sessions, it says that too, and tells you how to turn it off. That branch is tested.
 
+## Claude Desktop
+
+Desktop has no hook system and exposes no token counts, so neither the injection nor
+the measurement can be automated there. [`desktop/`](desktop/README.md) has a
+paste-in version of the directive and an explanation of why that's the best available
+option.
+
 ## Privacy
 
 Local only. There is no network code in this plugin.
