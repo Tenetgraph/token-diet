@@ -306,6 +306,74 @@ def test_session_start_records_the_install_time_without_injecting(monkeypatch, c
     assert td.installed_at() == first  # not bumped by later sessions
 
 
+def test_resume_compacts_when_the_context_is_large(tmp_path, monkeypatch, capsys):
+    f = session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: td.COMPACT_AT + 1)
+    out = run_hook(
+        monkeypatch,
+        capsys,
+        {"hook_event_name": "SessionStart", "session_id": "s", "source": "resume", "transcript_path": f},
+    )
+    assert json.loads(out)["hookSpecificOutput"]["initialUserMessage"] == "/compact"
+
+
+def test_resume_leaves_a_small_context_alone(tmp_path, monkeypatch, capsys):
+    f = session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: td.COMPACT_AT - 1)
+    out = run_hook(
+        monkeypatch,
+        capsys,
+        {"hook_event_name": "SessionStart", "session_id": "s", "source": "resume", "transcript_path": f},
+    )
+    assert out == ""
+
+
+def test_the_compact_source_never_retriggers_compaction(tmp_path, monkeypatch, capsys):
+    # SessionStart re-fires with source "compact" after compacting. Injecting
+    # there would compact forever.
+    f = session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: td.COMPACT_AT * 10)
+    for src in ("compact", "startup", "clear"):
+        out = run_hook(
+            monkeypatch,
+            capsys,
+            {"hook_event_name": "SessionStart", "session_id": "s", "source": src, "transcript_path": f},
+        )
+        assert out == "", f"source {src!r} must not trigger compaction"
+
+
+def test_every_session_start_is_logged(tmp_path, monkeypatch, capsys):
+    # Nothing else records a resume, so this log is the only way to find out
+    # how often resumes actually happen.
+    f = session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: 123)
+    run_hook(
+        monkeypatch,
+        capsys,
+        {"hook_event_name": "SessionStart", "session_id": "s", "source": "startup", "transcript_path": f},
+    )
+    rows = [json.loads(x) for x in (td.state_dir() / "session_starts.jsonl").read_text().splitlines()]
+    assert rows[0]["source"] == "startup" and rows[0]["context"] == 123
+    assert rows[0]["compacted"] is False
+
+
+def test_context_size_reads_the_newest_usage(tmp_path):
+    p = transcript(
+        tmp_path / "t.jsonl",
+        [
+            {"type": "assistant", "message": {"id": "a", "usage": {"cache_read_input_tokens": 10}}},
+            {
+                "type": "assistant",
+                "message": {
+                    "id": "b",
+                    "usage": {"input_tokens": 5, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 900},
+                },
+            },
+        ],
+    )
+    assert td.context_size(p) == 1005
+
+
 def test_hook_never_raises_or_prints_on_bad_input(monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("not json at all"))
     td.cmd_hook()

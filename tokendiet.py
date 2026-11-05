@@ -59,6 +59,14 @@ INJECTED_MARKER = "Keep this session token-efficient"
 #: is actively neutralised rather than merely left alone — without this, every
 #: control turn after the first treated one still had the directive in context.
 CONTROL_MARKER = "Disregard any earlier instruction"
+#: Context size at or above which a resumed session is compacted. Re-read context
+#: dominates the bill, and a compaction costs about 18k tokens of cache write
+#: against the re-reads it avoids on every later call.
+COMPACT_AT = _env_int("TOKEN_DIET_COMPACT_AT", 400_000)
+#: Only these SessionStart sources may trigger a compaction. "compact" must never
+#: appear here: SessionStart re-fires with that source after compacting, so
+#: injecting there would compact forever.
+COMPACT_SOURCES = ("resume", "fork")
 
 
 def directive():
@@ -132,6 +140,55 @@ def started_at(transcript_path, limit=200):
             if got is not None:
                 return got
     return None
+
+
+def context_size(transcript_path, window=3_000_000):
+    """Current context size, from the newest assistant record's usage.
+
+    Reads only the tail of the file: transcripts reach hundreds of megabytes and
+    a hook must not stall a session start to parse one.
+    """
+    try:
+        size = os.path.getsize(transcript_path)
+        with open(transcript_path, "rb") as fh:
+            fh.seek(max(0, size - window))
+            chunk = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    usage = None
+    for line in chunk.splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("type") == "assistant" and not rec.get("isSidechain"):
+            got = (rec.get("message") or {}).get("usage") or {}
+            if got:
+                usage = got
+    if not usage:
+        return None
+    return (
+        (usage.get("input_tokens") or 0)
+        + (usage.get("cache_creation_input_tokens") or 0)
+        + (usage.get("cache_read_input_tokens") or 0)
+    )
+
+
+def log_session_start(event, context, compacted):
+    """Append one line per SessionStart so resume frequency can be measured.
+
+    Nothing records a resume: SessionStart's source is visible only to the hook
+    that sees it, so without this the question is unanswerable after the fact.
+    """
+    row = {
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source": event.get("source"),
+        "entrypoint": event.get("entrypoint"),
+        "context": context,
+        "compacted": compacted,
+    }
+    with open(state_dir() / "session_starts.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")
 
 
 def parse(transcript_path, session_id):
@@ -264,6 +321,20 @@ def cmd_hook():
             return
         if name == "SessionStart":
             ensure_installed_at()
+            context = context_size(event.get("transcript_path") or "")
+            fire = event.get("source") in COMPACT_SOURCES and (context or 0) >= COMPACT_AT
+            log_session_start(event, context, fire)
+            if fire:
+                print(
+                    json.dumps(
+                        {
+                            "hookSpecificOutput": {
+                                "hookEventName": "SessionStart",
+                                "initialUserMessage": "/compact",
+                            }
+                        }
+                    )
+                )
         elif name == "UserPromptSubmit":
             ensure_installed_at()
             text = directive()[0] if should_inject() else control_text()
