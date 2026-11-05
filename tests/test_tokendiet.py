@@ -157,6 +157,7 @@ def test_every_session_start_is_logged(monkeypatch, capsys):
     )
     rows = [json.loads(x) for x in (td.state_dir() / "session_starts.jsonl").read_text().splitlines()]
     assert rows[0]["source"] == "startup" and rows[0]["context"] == 123 and rows[0]["arm"] == "control"
+    assert len(rows[0]["sid"]) == 8  # lets two same-second entries be told apart
 
 
 def test_hook_never_raises_or_prints_on_bad_input(monkeypatch, capsys):

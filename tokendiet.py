@@ -136,10 +136,14 @@ def context_size(transcript_path, window=3_000_000):
 
 def log_session_start(event, context, compacted):
     """Append one line per SessionStart. Nothing else records a resume."""
+    session_id = event.get("session_id") or ""
     row = {
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        # Hashed, matching the report, so two entries can be told apart without
+        # the log carrying anything identifying.
+        "sid": hashlib.sha256(session_id.encode()).hexdigest()[:8],
         "source": event.get("source"),
-        "arm": arm(event.get("session_id") or ""),
+        "arm": arm(session_id),
         "context": context,
         "compacted": compacted,
     }
