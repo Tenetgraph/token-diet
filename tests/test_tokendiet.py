@@ -346,7 +346,7 @@ def test_report_reaches_the_gate_from_a_single_session():
     out = td.render([one])
     assert "not enough data yet" not in out
     assert "Across 1 session," in out
-    assert "genuinely shorter" in out
+    assert "Real reduction" in out
 
 
 def test_report_warns_that_one_session_does_not_generalise():
@@ -371,7 +371,7 @@ def test_report_shows_per_session_spread_once_several_sessions_exist():
 def test_report_shows_a_real_reduction():
     install()
     out = td.render([session(100 + i, 200 + i) for i in range(12)])
-    assert "genuinely shorter" in out
+    assert "Real reduction" in out
     assert "Tokens per turn (mean)" in out
 
 
@@ -400,13 +400,13 @@ def test_effect_defaults_to_the_mean_not_the_median():
 
 def test_report_calls_a_null_result_inconclusive():
     install()
-    assert "can't tell whether this helped" in td.render([session(200 + i, 200 + i) for i in range(12)])
+    assert "Within noise" in td.render([session(200 + i, 200 + i) for i in range(12)])
 
 
 def test_report_admits_when_it_made_things_worse():
     install()
     out = td.render([session(300 + i, 200 + i) for i in range(12)])
-    assert "LONGER" in out
+    assert "Real increase" in out
     assert "/plugin" in out  # tells the user how to disable it
 
 

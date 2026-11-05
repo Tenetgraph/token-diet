@@ -392,18 +392,11 @@ def render(rows, skipped=0):
         )
 
     if hi < 0:
-        out.append("Treated turns are genuinely shorter: the whole plausible range is below zero.")
-        if hi - lo > 0.15:
-            out.append("The range is wide, so trust the direction more than the exact size.")
+        out.append("Real reduction: the whole range is below zero.")
     elif lo > 0:
-        out.append(
-            "On your sessions the directive made responses LONGER. It is not helping"
-            "\nyou. Disable it from the /plugin menu."
-        )
+        out.append("Real increase: the whole range is above zero. Disable it from the /plugin menu.")
     else:
-        out.append(
-            "We can't tell whether this helped you. The range includes zero, which is\nconsistent with no effect."
-        )
+        out.append("Within noise: the range includes zero.")
 
     spend = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
     if hi < 0 or lo > 0:
