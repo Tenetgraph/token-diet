@@ -14,11 +14,14 @@ its own text:
 - **Treated turns (~50%)** get a short conciseness directive injected before Claude answers.
 - **Untreated turns** get nothing.
 
-Every session therefore contains both arms, and each session is compared against
-*itself*. That matters: the biggest source of noise in this kind of measurement is
-that one task simply isn't like another. Comparing turns inside a single session
-removes task, project, and model differences for free, which is why this needs about
-10 sessions rather than the ~60 a session-level comparison would require.
+Every session therefore contains both arms, and turns are compared within the session
+they came from. That matters: the biggest source of noise in this kind of measurement
+is that one task simply isn't like another. Comparing turns inside a single session
+removes task, project, and model differences for free.
+
+Because the turn is the unit of randomization, **one session is a valid experiment**.
+A session-level design would have to average out the variance between different tasks,
+which takes dozens of sessions; this doesn't.
 
 Measurement reads Claude Code's own transcripts **live**, so a session counts as soon
 as it has enough turns and keeps counting as it grows. It never waits for you to close
@@ -38,12 +41,17 @@ Then run `/token-diet` any time to see the report.
 
 ## What the report says
 
-Nothing, at first. A session contributes an estimate once it has **6 turns in each
-arm**, and the report shows no number until **10 such sessions** exist. Below that, any
-figure would be noise, so it shows a progress bar instead.
+Nothing, at first. The report shows no number until there are **20 turns in each arm** —
+roughly 40 turns of real work, which a single substantial session will reach. Below
+that it shows a progress bar.
 
 Past the gate it reports one metric with a 95% interval: **median output tokens per
-assistant turn**, computed within each session and then pooled across sessions.
+assistant turn**, treated versus untreated.
+
+Once three or more sessions have accumulated, it also shows the **spread of per-session
+effects**, so you can see whether the result holds across different kinds of work or is
+being driven by one session. Until then it says plainly that one session doesn't
+generalise.
 
 If the result is null, it says so. If the directive made responses **longer** on your
 sessions, it says that too, and tells you how to turn it off. That branch is tested.
@@ -86,7 +94,11 @@ Local only. There is no network code in this plugin.
 - Only your dominant model is compared, since token economics differ per model.
 - "API-equivalent cost" is Anthropic's per-token figure. On Pro/Max subscriptions there
   is no marginal per-token charge, so treat it as a yardstick, not a bill.
-- Short sessions never qualify. A session needs 12+ turns to contribute.
+- Short sessions contribute turns but won't reach the gate alone; turns accumulate
+  across sessions until 20 per arm exist.
+- The interval reflects variation between turns. With only one session it says nothing
+  about how the effect varies across different kinds of work — the per-session spread
+  covers that once enough sessions exist.
 - Results describe your sessions on your machine. They don't generalise to your team.
 
 ## Claude Desktop

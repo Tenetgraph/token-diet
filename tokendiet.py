@@ -28,8 +28,7 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parent
 PROJECTS = Path.home() / ".claude" / "projects"
-DEFAULT_MIN_ARM_TURNS = 6
-DEFAULT_GATE = 10
+DEFAULT_GATE = 20
 
 
 def _env_int(name, default):
@@ -39,13 +38,18 @@ def _env_int(name, default):
         return default
 
 
-#: Turns per arm before a session can contribute a paired estimate.
-MIN_ARM_TURNS = _env_int("TOKEN_DIET_MIN_TURNS", DEFAULT_MIN_ARM_TURNS)
-#: Qualifying sessions before any number is shown. Both are lowerable by env var
-#: so the report format can be exercised on one session, which the report then
-#: labels: a relaxed threshold produces a shape, not a result.
+#: Turns needed in *each* arm before any number is shown. Randomization is per
+#: turn, so the turn is the unit of the experiment and one long session is a
+#: legitimate sample. Lowerable by env var to preview the report's shape, which
+#: the report then labels: a relaxed threshold produces a shape, not a result.
 GATE = _env_int("TOKEN_DIET_GATE", DEFAULT_GATE)
-BOOT = 4000
+#: Turns per arm a session needs before it contributes a per-session effect to
+#: the spread diagnostic. Not a gate on the headline number.
+SPREAD_MIN_TURNS = 6
+BOOT = 1500
+#: Bootstrap resamples are capped per arm so a 6000-turn session stays interactive.
+#: The subsample is seeded, so the report is reproducible.
+BOOT_CAP = 800
 #: First line of the directive. Its presence in an ``attachment`` record marks the
 #: turn that follows as treated. Matching only attachments matters: a session that
 #: merely *discusses* the directive carries the same text in ordinary output.
@@ -245,28 +249,43 @@ def effect(treat, ctrl):
     return None if base == 0 else statistics.median(treat) / base - 1.0
 
 
-def paired(rows):
-    """One within-session effect per qualifying session.
+def spread(rows):
+    """One within-session effect per session with enough turns, as a diagnostic.
 
-    The session stays the unit of analysis, so observations remain independent,
-    but each session's estimate is already controlled for its own task and model.
+    Not the headline. It answers a different question: does the effect look
+    similar across different pieces of work, or is it driven by one session?
     """
     out = []
     for r in rows:
-        if len(r["inj"]) >= MIN_ARM_TURNS and len(r["ctl"]) >= MIN_ARM_TURNS:
+        if len(r["inj"]) >= SPREAD_MIN_TURNS and len(r["ctl"]) >= SPREAD_MIN_TURNS:
             got = effect(r["inj"], r["ctl"])
             if got is not None:
                 out.append(got)
-    return out
+    return sorted(out)
 
 
-def boot_ci(values, n=BOOT, seed=0x5EED):
-    """Percentile interval for the median of per-session effects."""
-    if not values:
-        return None
+def boot_ci(treat, ctrl, n=BOOT, seed=0x5EED):
+    """Percentile interval for the relative difference of medians, over turns.
+
+    Turns are the randomization unit, so resampling turns is the right bootstrap.
+    The interval describes variation between turns; it does not capture how much
+    the effect might differ across other kinds of work, which is what the
+    per-session spread is for.
+    """
     rng = random.Random(seed)  # nosec B311 # statistical resampling, not security
-    draws = sorted(statistics.median([values[rng.randrange(len(values))] for _ in values]) for _ in range(n))
-    return draws[int(0.025 * n)], draws[int(0.975 * n)]
+    a = treat if len(treat) <= BOOT_CAP else rng.sample(treat, BOOT_CAP)
+    b = ctrl if len(ctrl) <= BOOT_CAP else rng.sample(ctrl, BOOT_CAP)
+    if not a or not b:
+        return None
+    draws = []
+    for _ in range(n):
+        got = effect([a[rng.randrange(len(a))] for _ in a], [b[rng.randrange(len(b))] for _ in b])
+        if got is not None:
+            draws.append(got)
+    if not draws:
+        return None
+    draws.sort()
+    return draws[int(0.025 * len(draws))], draws[int(0.975 * len(draws))]
 
 
 def say(x):
@@ -292,44 +311,58 @@ def render(rows, skipped=0):
     tail = f"\n\n{skipped} session(s) predate the install and are excluded." if skipped else ""
     if not rows:
         return (
-            "Token Diet — no sessions measured yet. Open a new Claude Code session; "
-            "it counts as soon as it has a few turns."
+            "Token Diet — no turns measured yet. Open a new Claude Code session; turns start counting immediately."
         ) + tail
 
     models = Counter(r["model"] for r in rows if r.get("model"))
     model = models.most_common(1)[0][0] if models else "unknown"
     rows = [r for r in rows if r.get("model") == model]
-    effects = paired(rows)
-    turns = sum(len(r["inj"]) + len(r["ctl"]) for r in rows)
+    inj = [x for r in rows for x in r["inj"]]
+    ctl = [x for r in rows for x in r["ctl"]]
     out = []
 
-    if len(effects) < GATE:
-        done = min(len(effects), GATE)
-        bar = "#" * (done * 10 // GATE) + "-" * (10 - done * 10 // GATE)
+    if len(inj) < GATE or len(ctl) < GATE:
         out.append("Token Diet — not enough data yet\n")
-        out.append(f"  [{bar}] {len(effects)}/{GATE} sessions with enough turns in both arms")
-        out.append(f"  {len(rows)} session(s) seen, {turns} turns measured")
+        for label, got in (("treated", inj), ("untreated", ctl)):
+            done = min(len(got), GATE)
+            bar = "#" * (done * 10 // GATE) + "-" * (10 - done * 10 // GATE)
+            out.append(f"  {label:<10} [{bar}] {len(got)}/{GATE} turns")
         out.append(
-            f"\nA session contributes once it has {MIN_ARM_TURNS} turns in each arm."
-            f"\nWe will not show an estimate below {GATE} of them — it would be noise."
+            f"\nOne session is enough: {GATE} turns in each arm, so roughly {GATE * 2} turns"
+            "\nof real work. Coin-flip variance means it may take a few more than that."
             f"\n\nDirective in use (d:{version}):\n\n{text}"
         )
         return "\n".join(out) + tail
 
-    point = statistics.median(effects)
-    lo, hi = boot_ci(effects)
-    if GATE != DEFAULT_GATE or MIN_ARM_TURNS != DEFAULT_MIN_ARM_TURNS:
+    point = effect(inj, ctl)
+    ci = boot_ci(inj, ctl)
+    if point is None or ci is None:
+        return "Token Diet — not enough variation in your turns to estimate an effect yet." + tail
+    lo, hi = ci
+    if GATE != DEFAULT_GATE:
         out.append(
-            f"*** TEST MODE — thresholds lowered to {GATE} session(s) of {MIN_ARM_TURNS}"
-            f" turns per arm.\n*** This is the report's shape, not a trustworthy result."
-            f" Defaults are {DEFAULT_GATE}/{DEFAULT_MIN_ARM_TURNS}.\n"
+            f"*** TEST MODE — threshold lowered to {GATE} turns per arm (default"
+            f" {DEFAULT_GATE}).\n*** This is the report's shape, not a trustworthy result.\n"
         )
-    tier = "preliminary" if len(effects) < 30 else "measured" if len(effects) < 100 else "well-powered"
-    plural = "" if len(effects) == 1 else "s"
-    out.append(f"Token Diet — {tier} ({len(effects)} paired session{plural}, {turns} turns, {model})")
-    out.append("Each session compares its own treated turns against its own untreated ones.\n")
+    tier = "preliminary" if len(inj) < 100 else "measured" if len(inj) < 400 else "well-powered"
+    sessions = len(rows)
+    out.append(f"Token Diet — {tier} ({len(inj)} treated / {len(ctl)} untreated turns, {model})")
+    out.append(f"Across {sessions} session{'' if sessions == 1 else 's'}, comparing turns within each one.\n")
     out.append(f"  Output per assistant turn   {say(point):<12} (range: {signed(lo)} to {signed(hi)})")
     out.append("")
+
+    per_session = spread(rows)
+    if len(per_session) >= 3:
+        out.append(
+            f"Per-session effects run {signed(per_session[0])} to {signed(per_session[-1])} "
+            f"across {len(per_session)} sessions,\nwhich tells you how much this varies by "
+            "the kind of work.\n"
+        )
+    elif sessions == 1:
+        out.append(
+            "This is one session, so the range above reflects variation between turns"
+            "\nonly. It does not tell you whether the same holds for other work.\n"
+        )
 
     if hi < 0:
         out.append("Treated turns are genuinely shorter: the whole plausible range is below zero.")

@@ -1,6 +1,5 @@
 import io
 import json
-import statistics
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -25,7 +24,7 @@ def pick(want, sid="s"):
     return next(p for p in (f"prompt {i}" for i in range(500)) if td.arm(f"{sid}:{p}") == want)
 
 
-def session(inj_val, ctl_val, n=td.MIN_ARM_TURNS, model="m1", cost=1.0):
+def session(inj_val, ctl_val, n=td.SPREAD_MIN_TURNS, model="m1", cost=1.0):
     return {"v": 3, "sid": "x", "model": model, "inj": [inj_val] * n, "ctl": [ctl_val] * n, "cost_usd": cost}
 
 
@@ -283,23 +282,33 @@ def test_effect_guards_zero_baseline():
     assert td.effect([50], [0]) is None
 
 
-def test_paired_needs_enough_turns_in_both_arms():
+def test_spread_needs_enough_turns_in_both_arms():
     thin = {"v": 3, "sid": "x", "model": "m1", "inj": [1], "ctl": [2] * 50, "cost_usd": None}
-    assert td.paired([thin]) == []
-    assert len(td.paired([session(100, 200)])) == 1
+    assert td.spread([thin]) == []
+    assert len(td.spread([session(100, 200)])) == 1
 
 
 def test_boot_ci_brackets_the_point_estimate_and_excludes_zero():
-    effects = [-0.5 + i * 0.01 for i in range(20)]
-    lo, hi = td.boot_ci(effects)
-    assert lo <= statistics.median(effects) <= hi
+    treat = [100 + i % 7 for i in range(40)]
+    ctrl = [200 + i % 7 for i in range(40)]
+    lo, hi = td.boot_ci(treat, ctrl)
+    assert lo <= td.effect(treat, ctrl) <= hi
     assert hi < 0
 
 
-def test_boot_ci_spans_zero_for_a_null_effect():
-    symmetric = [(i - 10) * 0.004 for i in range(21)]  # -0.04 .. +0.04, median 0
-    lo, hi = td.boot_ci(symmetric)
+def test_boot_ci_spans_zero_when_arms_match():
+    same = [100 + i % 7 for i in range(40)]
+    lo, hi = td.boot_ci(same, list(same))
     assert lo <= 0 <= hi
+
+
+def test_boot_ci_caps_resampling_on_a_huge_session(monkeypatch):
+    # A 6000-turn session must not make the report hang.
+    monkeypatch.setattr(td, "BOOT", 50)
+    big_a = [100 + i % 11 for i in range(6000)]
+    big_b = [200 + i % 11 for i in range(6000)]
+    lo, hi = td.boot_ci(big_a, big_b)
+    assert hi < 0
 
 
 # --- report ---
@@ -311,7 +320,7 @@ def test_report_says_so_before_the_first_session():
 
 def test_report_handles_an_install_with_no_measured_sessions():
     install()
-    assert "no sessions measured yet" in td.render([])
+    assert "no turns measured yet" in td.render([])
 
 
 def test_report_mentions_excluded_pre_install_sessions():
@@ -321,11 +330,46 @@ def test_report_mentions_excluded_pre_install_sessions():
 
 def test_report_withholds_numbers_before_the_gate():
     install()
-    out = td.render([session(100, 200) for _ in range(3)])
+    out = td.render([session(100, 200) for _ in range(2)])  # 12 turns per arm, gate is 20
     assert "not enough data yet" in out
-    assert "would be noise" in out
+    assert "One session is enough" in out
     assert td.INJECTED_MARKER in out  # shows the directive while waiting
     assert "50%" not in out
+
+
+def test_report_reaches_the_gate_from_a_single_session():
+    install()
+    one = {
+        "v": 3,
+        "sid": "x",
+        "model": "m1",
+        "inj": [100 + i % 7 for i in range(td.GATE)],
+        "ctl": [200 + i % 7 for i in range(td.GATE)],
+        "cost_usd": 1.0,
+    }
+    out = td.render([one])
+    assert "not enough data yet" not in out
+    assert "Across 1 session," in out
+    assert "genuinely shorter" in out
+
+
+def test_report_warns_that_one_session_does_not_generalise():
+    install()
+    one = {
+        "v": 3,
+        "sid": "x",
+        "model": "m1",
+        "inj": [100 + i % 7 for i in range(td.GATE)],
+        "ctl": [200 + i % 7 for i in range(td.GATE)],
+        "cost_usd": 1.0,
+    }
+    assert "does not tell you whether the same holds" in td.render([one])
+
+
+def test_report_shows_per_session_spread_once_several_sessions_exist():
+    install()
+    out = td.render([session(100 + i * 10, 200, n=8) for i in range(4)])
+    assert "Per-session effects run" in out
 
 
 def test_report_shows_a_real_reduction():
@@ -347,15 +391,15 @@ def test_report_admits_when_it_made_things_worse():
     assert "/plugin" in out  # tells the user how to disable it
 
 
-def test_report_labels_itself_when_thresholds_are_lowered(monkeypatch):
+def test_report_labels_itself_when_the_threshold_is_lowered(monkeypatch):
     install()
-    monkeypatch.setattr(td, "GATE", 1)
+    monkeypatch.setattr(td, "GATE", 2)
     out = td.render([session(100, 200)])
     assert "TEST MODE" in out
     assert "not a trustworthy result" in out
 
 
-def test_report_is_not_labelled_at_default_thresholds():
+def test_report_is_not_labelled_at_the_default_threshold():
     install()
     assert "TEST MODE" not in td.render([session(100 + i, 200 + i) for i in range(12)])
 
