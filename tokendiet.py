@@ -243,10 +243,16 @@ def cmd_hook():
         pass
 
 
-def effect(treat, ctrl):
-    """Relative difference of medians, e.g. -0.14 for 14% lower."""
-    base = statistics.median(ctrl)
-    return None if base == 0 else statistics.median(treat) / base - 1.0
+def effect(treat, ctrl, stat=statistics.mean):
+    """Relative difference of a summary statistic, e.g. -0.14 for 14% lower.
+
+    Defaults to the mean because spend tracks it: total output is turns times
+    mean. A median is more robust to outliers, but on this data the outliers are
+    the cost — a handful of long replies dominate the bill — so a median answers
+    "how long is a typical turn", which is a different question.
+    """
+    base = stat(ctrl)
+    return None if base == 0 else stat(treat) / base - 1.0
 
 
 def spread(rows):
@@ -264,7 +270,7 @@ def spread(rows):
     return sorted(out)
 
 
-def boot_ci(treat, ctrl, n=BOOT, seed=0x5EED):
+def boot_ci(treat, ctrl, stat=statistics.mean, n=BOOT, seed=0x5EED):
     """Percentile interval for the relative difference of medians, over turns.
 
     Turns are the randomization unit, so resampling turns is the right bootstrap.
@@ -279,7 +285,11 @@ def boot_ci(treat, ctrl, n=BOOT, seed=0x5EED):
         return None
     draws = []
     for _ in range(n):
-        got = effect([a[rng.randrange(len(a))] for _ in a], [b[rng.randrange(len(b))] for _ in b])
+        got = effect(
+            [a[rng.randrange(len(a))] for _ in a],
+            [b[rng.randrange(len(b))] for _ in b],
+            stat,
+        )
         if got is not None:
             draws.append(got)
     if not draws:
@@ -348,7 +358,16 @@ def render(rows, skipped=0):
     sessions = len(rows)
     out.append(f"Token Diet — {tier} ({len(inj)} treated / {len(ctl)} untreated turns, {model})")
     out.append(f"Across {sessions} session{'' if sessions == 1 else 's'}, comparing turns within each one.\n")
-    out.append(f"  Output per assistant turn   {say(point):<12} (range: {signed(lo)} to {signed(hi)})")
+    out.append(f"  Tokens per turn (mean)      {say(point):<12} (range: {signed(lo)} to {signed(hi)})")
+    mid = effect(inj, ctl, statistics.median)
+    mid_ci = boot_ci(inj, ctl, statistics.median)
+    if mid is not None and mid_ci is not None:
+        out.append(f"  Typical turn (median)       {say(mid):<12} (range: {signed(mid_ci[0])} to {signed(mid_ci[1])})")
+    out.append(
+        "\nThe mean is the one that bills: total output is turns times mean. The"
+        "\nmedian describes a typical turn and ignores the long replies that"
+        "\ndominate cost, so the two can disagree sharply."
+    )
     out.append("")
 
     per_session = spread(rows)

@@ -1,5 +1,6 @@
 import io
 import json
+import statistics
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -376,7 +377,30 @@ def test_report_shows_a_real_reduction():
     install()
     out = td.render([session(100 + i, 200 + i) for i in range(12)])
     assert "genuinely shorter" in out
-    assert "Output per assistant turn" in out
+    assert "Tokens per turn (mean)" in out
+
+
+def test_report_shows_both_mean_and_median():
+    # They can disagree sharply on skewed data; the mean is the one that bills.
+    install()
+    skewed = {
+        "v": 3,
+        "sid": "x",
+        "model": "m1",
+        "inj": [120] * 10 + [900] * 10,
+        "ctl": [90] * 10 + [1400] * 10,
+        "cost_usd": 1.0,
+    }
+    out = td.render([skewed])
+    assert "Tokens per turn (mean)" in out
+    assert "Typical turn (median)" in out
+    assert "the one that bills" in out
+
+
+def test_effect_defaults_to_the_mean_not_the_median():
+    treat, ctrl = [1, 1, 1, 100], [1, 1, 1, 1]
+    assert td.effect(treat, ctrl) == pytest.approx(24.75)  # mean-driven
+    assert td.effect(treat, ctrl, statistics.median) == pytest.approx(0.0)
 
 
 def test_report_calls_a_null_result_inconclusive():
