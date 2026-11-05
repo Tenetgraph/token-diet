@@ -72,6 +72,11 @@ def assignments():
 def assign_arm(session_id):
     """Assign a session to the arm that currently has fewer sessions.
 
+    Called only when a session submits a real prompt. Every Conductor restart
+    opens a session that never prompts and never writes a transcript; assigning
+    at session start let those phantoms consume the treated slots while every
+    session doing real work landed in control, so compaction could never fire.
+
     A coin flip cannot balance three items, and only a handful of long-lived
     workspace sessions are ever resumed — those are the only ones compaction can
     act on. Hashing the id gave all three of them to control, so compaction could
@@ -195,7 +200,7 @@ def log_session_start(event, context, compacted):
         # the log carrying anything identifying.
         "sid": sid_hash(session_id),
         "source": event.get("source"),
-        "arm": assign_arm(session_id),
+        "arm": arm_of(session_id),
         "context": context,
         "compacted": compacted,
     }
@@ -326,9 +331,11 @@ def cmd_hook():
         name = event.get("hook_event_name")
         if not session_id:
             return
-        treated = assign_arm(session_id) == "treated"
         if name == "SessionStart":
             ensure_installed_at()
+            # Read-only: a session earns its arm by prompting, not by starting.
+            # A resumed session already has one from its earlier prompts.
+            treated = arm_of(session_id) == "treated"
             context = context_size(event.get("transcript_path") or "")
             fire = treated and event.get("source") in COMPACT_SOURCES and (context or 0) >= COMPACT_AT
             log_session_start(event, context, fire)
@@ -338,8 +345,10 @@ def cmd_hook():
                         {"hookSpecificOutput": {"hookEventName": "SessionStart", "initialUserMessage": "/compact"}}
                     )
                 )
-        elif name == "UserPromptSubmit" and treated:
+        elif name == "UserPromptSubmit":
             ensure_installed_at()
+            if assign_arm(session_id) != "treated":
+                return
             text, _ = directive()
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     except Exception:  # nosec B110 # a measurement hook must never break the user's session

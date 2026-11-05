@@ -181,6 +181,41 @@ def test_every_session_start_is_logged(monkeypatch, capsys):
     assert len(rows[0]["sid"]) == 8  # lets two same-second entries be told apart
 
 
+def test_session_start_does_not_assign_an_arm(monkeypatch, capsys):
+    # Every Conductor restart opens a session that never prompts and never
+    # writes a transcript. Assigning at session start let those phantoms take
+    # the treated slots while real work landed in control.
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: 123)
+    run_hook(
+        monkeypatch,
+        capsys,
+        {"hook_event_name": "SessionStart", "session_id": "phantom", "source": "startup", "transcript_path": "x"},
+    )
+    assert td.assignments() == {}
+
+
+def test_a_prompt_earns_the_arm(monkeypatch, capsys):
+    run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "real", "prompt": "x"})
+    assert td.arm_of("real") is not None
+
+
+def test_phantom_sessions_do_not_consume_the_balance(monkeypatch, capsys):
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: 1)
+    for i in range(6):  # six restarts, none of which prompt
+        run_hook(
+            monkeypatch,
+            capsys,
+            {
+                "hook_event_name": "SessionStart",
+                "session_id": f"phantom{i}",
+                "source": "startup",
+                "transcript_path": "x",
+            },
+        )
+    arms = [td.assign_arm(f"real{i}") for i in range(4)]
+    assert arms.count("treated") == arms.count("control") == 2
+
+
 def test_hook_never_raises_or_prints_on_bad_input(monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
     td.cmd_hook()
