@@ -61,9 +61,19 @@ def directive():
     return text, hashlib.sha256(text.encode()).hexdigest()[:8]
 
 
-def arm(key):
-    """Deterministic 50/50 split of any string. No stored state to lose."""
-    return "treatment" if int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) % 2 else "control"
+def should_inject(rng=random):
+    """Coin-flip one turn into the treated arm.
+
+    Deliberately not derived from the prompt text. Keying on the prompt pinned
+    every repetition of a prompt to the same arm forever, and agentic sessions
+    repeat prompts constantly — slash commands, "continue", retries — so the arms
+    ended up sorted by prompt type rather than by chance. In one real session 10
+    of 20 treated turns came from a single repeated prompt.
+
+    The arm is read back from the transcript, so the flip never needs to be
+    reproducible and can be genuinely random.
+    """
+    return rng.random() < 0.5  # nosec B311 # experiment assignment, not security
 
 
 def state_dir():
@@ -232,9 +242,7 @@ def cmd_hook():
             ensure_installed_at()
         elif name == "UserPromptSubmit":
             ensure_installed_at()
-            # Keyed on the prompt so the split is deterministic and needs no
-            # per-session counter: the same prompt always lands in the same arm.
-            if arm(f"{session_id}:{event.get('prompt') or ''}") == "treatment":
+            if should_inject():
                 text, _ = directive()
                 print(
                     json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}})

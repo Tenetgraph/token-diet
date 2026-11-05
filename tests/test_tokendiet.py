@@ -1,5 +1,6 @@
 import io
 import json
+import random
 import statistics
 from datetime import datetime, timedelta, timezone
 
@@ -19,10 +20,6 @@ def install(hours_ago=1):
     when = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
     (td.state_dir() / "installed_at.txt").write_text(when.isoformat(timespec="seconds"), encoding="utf-8")
     return when
-
-
-def pick(want, sid="s"):
-    return next(p for p in (f"prompt {i}" for i in range(500)) if td.arm(f"{sid}:{p}") == want)
 
 
 def session(inj_val, ctl_val, n=td.SPREAD_MIN_TURNS, model="m1", cost=1.0):
@@ -60,19 +57,19 @@ def session_file(tmp_path, sid, lines, when=None):
 # --- randomization ---
 
 
-def test_arm_is_deterministic():
-    assert td.arm("abc") == td.arm("abc")
-
-
-def test_arm_splits_roughly_evenly():
-    n = sum(td.arm(f"sess:prompt-{i}") == "treatment" for i in range(10_000))
+def test_should_inject_is_a_fair_coin():
+    rng = random.Random(1234)
+    n = sum(td.should_inject(rng) for _ in range(10_000))
     assert 4700 < n < 5300
 
 
-def test_same_prompt_in_different_sessions_can_differ():
-    # The session id is part of the key, so one session's split is not another's.
-    assert any(td.arm(f"s{i}:hello") == "treatment" for i in range(20))
-    assert any(td.arm(f"s{i}:hello") == "control" for i in range(20))
+def test_repeated_prompts_do_not_pin_to_one_arm():
+    # Keying on prompt text sent every repeat of a prompt to the same arm, which
+    # sorted the arms by prompt type rather than by chance. One real session had
+    # 10 of its 20 treated turns from a single repeated prompt.
+    rng = random.Random(7)
+    arms = {td.should_inject(rng) for _ in range(40)}
+    assert arms == {True, False}
 
 
 # --- per-turn attribution ---
@@ -245,16 +242,14 @@ def run_hook(monkeypatch, capsys, payload):
 
 
 def test_prompt_submit_injects_on_a_treated_turn(monkeypatch, capsys):
-    out = run_hook(
-        monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": pick("treatment")}
-    )
+    monkeypatch.setattr(td, "should_inject", lambda *a: True)
+    out = run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "x"})
     assert json.loads(out)["hookSpecificOutput"]["additionalContext"].startswith(td.INJECTED_MARKER)
 
 
 def test_prompt_submit_is_silent_on_an_untreated_turn(monkeypatch, capsys):
-    out = run_hook(
-        monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": pick("control")}
-    )
+    monkeypatch.setattr(td, "should_inject", lambda *a: False)
+    out = run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "x"})
     assert out == ""
 
 
