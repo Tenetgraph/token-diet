@@ -347,6 +347,19 @@ def test_report_admits_when_it_made_things_worse():
     assert "/plugin" in out  # tells the user how to disable it
 
 
+def test_report_labels_itself_when_thresholds_are_lowered(monkeypatch):
+    install()
+    monkeypatch.setattr(td, "GATE", 1)
+    out = td.render([session(100, 200)])
+    assert "TEST MODE" in out
+    assert "not a trustworthy result" in out
+
+
+def test_report_is_not_labelled_at_default_thresholds():
+    install()
+    assert "TEST MODE" not in td.render([session(100 + i, 200 + i) for i in range(12)])
+
+
 def test_report_states_the_carryover_caveat():
     install()
     out = td.render([session(100 + i, 200 + i) for i in range(12)])

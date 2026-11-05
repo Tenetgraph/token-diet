@@ -1,12 +1,23 @@
 ---
 description: Show whether the conciseness directive is cutting your token spend
+argument-hint: "[test]"
 ---
 
-Run the Token Diet report and show the user its output verbatim:
+Show the user the Token Diet report.
+
+If `$ARGUMENTS` is empty, run:
 
 ```
-!python3 "${CLAUDE_PLUGIN_ROOT}/tokendiet.py" report
+python3 "${CLAUDE_PLUGIN_ROOT}/tokendiet.py" report
 ```
 
-Present the output as-is. Do not recompute, extrapolate, or editorialise the
-numbers, and do not add savings claims the report itself does not make.
+If `$ARGUMENTS` is `test`, run this instead, which lowers the sample thresholds so the
+report's full shape is visible from a single session:
+
+```
+TOKEN_DIET_GATE=1 TOKEN_DIET_MIN_TURNS=2 python3 "${CLAUDE_PLUGIN_ROOT}/tokendiet.py" report
+```
+
+Print the output verbatim. Do not recompute it, extrapolate from it, or add any savings
+claim the report does not itself make. If the output is marked `TEST MODE`, state plainly
+that the number is a format preview and not a trustworthy result.

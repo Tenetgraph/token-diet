@@ -28,10 +28,23 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parent
 PROJECTS = Path.home() / ".claude" / "projects"
+DEFAULT_MIN_ARM_TURNS = 6
+DEFAULT_GATE = 10
+
+
+def _env_int(name, default):
+    try:
+        return max(1, int(os.environ[name]))
+    except (KeyError, ValueError):
+        return default
+
+
 #: Turns per arm before a session can contribute a paired estimate.
-MIN_ARM_TURNS = 6
-#: Qualifying sessions before any number is shown.
-GATE = 10
+MIN_ARM_TURNS = _env_int("TOKEN_DIET_MIN_TURNS", DEFAULT_MIN_ARM_TURNS)
+#: Qualifying sessions before any number is shown. Both are lowerable by env var
+#: so the report format can be exercised on one session, which the report then
+#: labels: a relaxed threshold produces a shape, not a result.
+GATE = _env_int("TOKEN_DIET_GATE", DEFAULT_GATE)
 BOOT = 4000
 #: First line of the directive. Its presence in an ``attachment`` record marks the
 #: turn that follows as treated. Matching only attachments matters: a session that
@@ -305,8 +318,15 @@ def render(rows, skipped=0):
 
     point = statistics.median(effects)
     lo, hi = boot_ci(effects)
+    if GATE != DEFAULT_GATE or MIN_ARM_TURNS != DEFAULT_MIN_ARM_TURNS:
+        out.append(
+            f"*** TEST MODE — thresholds lowered to {GATE} session(s) of {MIN_ARM_TURNS}"
+            f" turns per arm.\n*** This is the report's shape, not a trustworthy result."
+            f" Defaults are {DEFAULT_GATE}/{DEFAULT_MIN_ARM_TURNS}.\n"
+        )
     tier = "preliminary" if len(effects) < 30 else "measured" if len(effects) < 100 else "well-powered"
-    out.append(f"Token Diet — {tier} ({len(effects)} paired sessions, {turns} turns, {model})")
+    plural = "" if len(effects) == 1 else "s"
+    out.append(f"Token Diet — {tier} ({len(effects)} paired session{plural}, {turns} turns, {model})")
     out.append("Each session compares its own treated turns against its own untreated ones.\n")
     out.append(f"  Output per assistant turn   {say(point):<12} (range: {signed(lo)} to {signed(hi)})")
     out.append("")
