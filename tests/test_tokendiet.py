@@ -21,7 +21,12 @@ def install(hours_ago=1):
 
 
 def pick(want):
-    return next(s for s in (f"s{i}" for i in range(400)) if td.arm(s) == want)
+    """A session id already assigned to the wanted arm."""
+    for i in range(400):
+        sid = f"s{i}"
+        if td.assign_arm(sid) == want:
+            return sid
+    raise AssertionError("no session landed in " + want)
 
 
 def row(arm, prompts=10, out=1000, rd=50000, cre=5000, injected=True, model="m1", cost=1.0):
@@ -80,12 +85,28 @@ def run_hook(monkeypatch, capsys, payload):
 
 def test_arm_is_stable_for_a_session():
     # Must not change across resumes, or a session would switch arms mid-flight.
-    assert td.arm("abc") == td.arm("abc")
+    first = td.assign_arm("abc")
+    assert td.assign_arm("abc") == first
 
 
-def test_arm_splits_roughly_evenly():
-    n = sum(td.arm(f"session-{i}") == "treated" for i in range(10_000))
-    assert 4700 < n < 5300
+def test_assignment_balances_exactly():
+    # A coin flip gave all three resumable sessions to control, so compaction
+    # could never fire. Exact balance is the point of this.
+    arms = [td.assign_arm(f"session-{i}") for i in range(40)]
+    assert arms.count("treated") == arms.count("control") == 20
+
+
+def test_assignment_never_streaks():
+    lead = 0
+    for a in (td.assign_arm(f"x{i}") for i in range(10)):
+        lead += 1 if a == "treated" else -1
+        assert abs(lead) <= 1
+
+
+def test_arm_of_never_creates_an_assignment():
+    # Reporting must not deal a pre-existing session into the experiment.
+    assert td.arm_of("brand-new") is None
+    assert td.assignments() == {}
 
 
 # --- hooks ---
@@ -167,6 +188,17 @@ def test_hook_never_raises_or_prints_on_bad_input(monkeypatch, capsys):
 
 
 # --- parsing ---
+
+
+def test_parse_reports_no_arm_for_an_unassigned_session(tmp_path):
+    p = transcript(tmp_path / "t.jsonl", [assistant(10, sid="never-assigned", mid="a")])
+    assert td.parse(p, "never-assigned")["arm"] is None
+
+
+def test_scan_drops_sessions_that_were_never_assigned(tmp_path):
+    install()
+    session_file(tmp_path, "unassigned-sess", [assistant(10, sid="unassigned-sess", mid="a")])
+    assert td.scan()[0] == []
 
 
 def test_parse_totals_every_token_class(tmp_path):
@@ -285,12 +317,14 @@ def test_scan_excludes_a_session_of_unknown_age(tmp_path):
 def test_scan_measures_a_live_session(tmp_path):
     install()
     session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
+    td.assign_arm("sess")
     found, skipped = td.scan()
     assert skipped == 0 and found[0]["out"] == 10
 
 
 def test_scan_caches_unchanged_files(tmp_path, monkeypatch):
     install()
+    td.assign_arm("sess")
     session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
     assert len(td.scan()[0]) == 1
     monkeypatch.setattr(td, "parse", lambda *a, **k: pytest.fail("re-parsed a cached file"))
@@ -299,6 +333,7 @@ def test_scan_caches_unchanged_files(tmp_path, monkeypatch):
 
 def test_scan_skips_subagent_transcripts(tmp_path):
     install()
+    td.assign_arm("sess")
     session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
     transcript(tmp_path / "projects" / "proj" / "sess" / "subagents" / "a.jsonl", [assistant(999, sid="sess", mid="z")])
     assert len(td.scan()[0]) == 1
@@ -306,6 +341,7 @@ def test_scan_skips_subagent_transcripts(tmp_path):
 
 def test_scan_stores_no_paths(tmp_path):
     install()
+    td.assign_arm("sess")
     session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
     td.scan()
     assert "projects" not in (td.state_dir() / "cache.json").read_text(encoding="utf-8")

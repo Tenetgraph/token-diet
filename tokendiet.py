@@ -49,9 +49,61 @@ def directive():
     return text, hashlib.sha256(text.encode()).hexdigest()[:8]
 
 
-def arm(session_id):
-    """Deterministic 50/50 split, stable across resumes of the same session."""
-    return "treated" if int(hashlib.sha256(session_id.encode()).hexdigest()[:8], 16) % 2 else "control"
+def sid_hash(session_id):
+    return hashlib.sha256(session_id.encode()).hexdigest()[:8]
+
+
+def assignments():
+    """Every session assigned so far, as {sid_hash: arm}."""
+    path = state_dir() / "arms.jsonl"
+    if not path.exists():
+        return {}
+    out = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("sid") and rec.get("arm"):
+            out[rec["sid"]] = rec["arm"]
+    return out
+
+
+def assign_arm(session_id):
+    """Assign a session to the arm that currently has fewer sessions.
+
+    A coin flip cannot balance three items, and only a handful of long-lived
+    workspace sessions are ever resumed — those are the only ones compaction can
+    act on. Hashing the id gave all three of them to control, so compaction could
+    never fire. Balanced assignment is the right trade at this scale:
+    randomization earns its keep over dozens of units, not three.
+
+    Appended rather than rewritten so two sessions starting at once cannot lose
+    each other's assignment.
+    """
+    key = sid_hash(session_id)
+    known = assignments()
+    if key in known:
+        return known[key]
+    counts = Counter(known.values())
+    if counts["treated"] == counts["control"]:
+        # Tie broken by the id, so assignment stays arbitrary rather than
+        # tracking the order sessions happen to start in.
+        chosen = "treated" if int(key, 16) % 2 else "control"
+    else:
+        chosen = "treated" if counts["treated"] < counts["control"] else "control"
+    with open(state_dir() / "arms.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"sid": key, "arm": chosen}) + "\n")
+    return chosen
+
+
+def arm_of(session_id):
+    """The arm a session was assigned, or None if it never was.
+
+    Read-only: reporting must never create an assignment, or a session that
+    predates the experiment would be dealt into it retroactively.
+    """
+    return assignments().get(sid_hash(session_id))
 
 
 def state_dir():
@@ -141,9 +193,9 @@ def log_session_start(event, context, compacted):
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         # Hashed, matching the report, so two entries can be told apart without
         # the log carrying anything identifying.
-        "sid": hashlib.sha256(session_id.encode()).hexdigest()[:8],
+        "sid": sid_hash(session_id),
         "source": event.get("source"),
-        "arm": arm(session_id),
+        "arm": assign_arm(session_id),
         "context": context,
         "compacted": compacted,
     }
@@ -201,8 +253,8 @@ def parse(transcript_path, session_id):
         return None
     return {
         "v": 4,
-        "sid": hashlib.sha256(session_id.encode()).hexdigest()[:8],
-        "arm": arm(session_id),
+        "sid": sid_hash(session_id),
+        "arm": arm_of(session_id),
         "injected": injected,
         "model": models.most_common(1)[0][0] if models else None,
         "prompts": prompts,
@@ -254,6 +306,8 @@ def scan():
             rec = parse(path, path.stem)
         except OSError:
             continue
+        if rec and not rec.get("arm"):
+            rec = None  # never assigned, so never randomized
         fresh[key] = {"stamp": stamp, "rec": rec, "skipped": 0}
         if rec:
             rows.append(rec)
@@ -272,7 +326,7 @@ def cmd_hook():
         name = event.get("hook_event_name")
         if not session_id:
             return
-        treated = arm(session_id) == "treated"
+        treated = assign_arm(session_id) == "treated"
         if name == "SessionStart":
             ensure_installed_at()
             context = context_size(event.get("transcript_path") or "")
