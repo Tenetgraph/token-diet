@@ -96,6 +96,29 @@ def test_parse_assigns_an_injection_to_the_following_turn(tmp_path):
     assert rec["ctl"] == [500, 400]
 
 
+def test_parse_sums_a_whole_agentic_loop_into_one_observation(tmp_path):
+    # One user prompt spawns many assistant records (text, tool_use, tool_result,
+    # text...). They are all under the same injection, so they are one observation
+    # for that prompt, which is the unit randomization acts on.
+    p = transcript(
+        tmp_path / "t.jsonl",
+        [
+            injection(),
+            assistant(100, mid="a"),
+            {"type": "user"},
+            assistant(50, mid="b"),
+            {"type": "user"},
+            assistant(25, mid="c"),
+            counter(),
+            assistant(200, mid="d"),
+            assistant(10, mid="e"),
+        ],
+    )
+    rec = td.parse(p, "abc")
+    assert rec["inj"] == [175]  # 100 + 50 + 25
+    assert rec["ctl"] == [210]  # 200 + 10
+
+
 def test_parse_excludes_turns_with_no_injection_at_all(tmp_path):
     # Neither arm: the hook did not run, so the turn is evidence about nothing.
     p = transcript(tmp_path / "t.jsonl", [assistant(500, mid="a"), counter(), assistant(100, mid="b")])
@@ -103,7 +126,7 @@ def test_parse_excludes_turns_with_no_injection_at_all(tmp_path):
     assert rec["inj"] == [] and rec["ctl"] == [100]
 
 
-def test_parse_does_not_let_one_injection_mark_two_turns(tmp_path):
+def test_parse_closes_a_span_when_the_next_injection_arrives(tmp_path):
     p = transcript(tmp_path / "t.jsonl", [injection(), assistant(10, mid="a"), counter(), assistant(20, mid="b")])
     rec = td.parse(p, "abc")
     assert (rec["inj"], rec["ctl"]) == ([10], [20])

@@ -143,7 +143,15 @@ def parse(transcript_path, session_id):
     transcripts repeat roughly 40% of them, which would otherwise inflate counts.
     """
     inj, ctl, models, cost, unknown = [], [], Counter(), None, False
-    pending, seen = None, set()
+    pending, seen, span = None, set(), [0]
+
+    def flush():
+        # A span with no injection belongs to neither arm: the hook never ran, so
+        # it is evidence about nothing.
+        if span[0] and pending is not None:
+            (inj if pending else ctl).append(span[0])
+        span[0] = 0
+
     with open(transcript_path, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
             if i > 500_000:
@@ -157,12 +165,12 @@ def parse(transcript_path, session_id):
                 cost = rec.get("totalCostUSD")
                 unknown = bool(rec.get("hasUnknownModelCost"))
             elif kind == "attachment":
-                if pending is None:
-                    blob = json.dumps(rec)
-                    if INJECTED_MARKER in blob:
-                        pending = True
-                    elif CONTROL_MARKER in blob:
-                        pending = False
+                blob = json.dumps(rec)
+                hit = True if INJECTED_MARKER in blob else False if CONTROL_MARKER in blob else None
+                if hit is not None and hit != pending:
+                    # A new injection closes the previous prompt's span.
+                    flush()
+                    pending = hit
             elif kind == "assistant" and not rec.get("isSidechain"):
                 if rec.get("sessionId") not in (None, session_id):
                     continue  # resumed transcript carrying another session
@@ -172,16 +180,14 @@ def parse(transcript_path, session_id):
                     continue  # retried or repeated record
                 if mid:
                     seen.add(mid)
-                out = (msg.get("usage") or {}).get("output_tokens") or 0
-                # A turn with no injection at all belongs to neither arm: the hook
-                # did not run, so it is not evidence about either condition.
-                if pending is True:
-                    inj.append(out)
-                elif pending is False:
-                    ctl.append(out)
-                pending = None
+                # One user prompt spawns a whole agentic loop of assistant records
+                # (text, tool_use, tool_result, text ...). They all sit under the
+                # same injection, so they accumulate into one observation for that
+                # prompt — which is also the unit randomization actually acts on.
+                span[0] += (msg.get("usage") or {}).get("output_tokens") or 0
                 if msg.get("model"):
                     models[msg["model"]] += 1
+    flush()
     if not inj and not ctl:
         return None
     return {
