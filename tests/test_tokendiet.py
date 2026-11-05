@@ -326,7 +326,7 @@ def test_report_mentions_excluded_pre_install_sessions():
 
 def test_report_withholds_numbers_before_the_gate():
     install()
-    out = td.render([session(100, 200) for _ in range(2)])  # 12 turns per arm, gate is 20
+    out = td.render([session(100, 200)])  # 6 turns per arm, gate is 10
     assert "not enough data yet" in out
     assert "One session is enough" in out
     assert td.INJECTED_MARKER in out  # shows the directive while waiting

@@ -41,8 +41,8 @@ Then run `/token-diet` any time to see the report.
 
 ## What the report says
 
-Nothing, at first. The report shows no number until there are **20 turns in each arm** —
-roughly 40 turns of real work, which a single substantial session will reach. Below
+Nothing, at first. The report shows no number until there are **10 turns in each arm** —
+roughly 20 turns of real work, which a single substantial session will reach. Below
 that it shows a progress bar.
 
 Past the gate it reports one metric with a 95% interval: **median output tokens per
@@ -95,7 +95,7 @@ Local only. There is no network code in this plugin.
 - "API-equivalent cost" is Anthropic's per-token figure. On Pro/Max subscriptions there
   is no marginal per-token charge, so treat it as a yardstick, not a bill.
 - Short sessions contribute turns but won't reach the gate alone; turns accumulate
-  across sessions until 20 per arm exist.
+  across sessions until 10 per arm exist.
 - The interval reflects variation between turns. With only one session it says nothing
   about how the effect varies across different kinds of work — the per-session spread
   covers that once enough sessions exist.

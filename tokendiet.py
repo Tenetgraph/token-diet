@@ -28,7 +28,7 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parent
 PROJECTS = Path.home() / ".claude" / "projects"
-DEFAULT_GATE = 20
+DEFAULT_GATE = 10
 
 
 def _env_int(name, default):
