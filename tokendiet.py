@@ -59,10 +59,6 @@ INJECTED_MARKER = "Keep this session token-efficient"
 #: is actively neutralised rather than merely left alone — without this, every
 #: control turn after the first treated one still had the directive in context.
 CONTROL_MARKER = "Disregard any earlier instruction"
-#: Lines a treated Read is capped to when the model names no limit. Read pulls
-#: whole files by default and is 80% of everything entering context, averaging
-#: ~18.6k tokens a call. The model can still page past the cap with offset.
-READ_LINE_CAP = _env_int("TOKEN_DIET_READ_CAP", 500)
 
 
 def directive():
@@ -87,10 +83,6 @@ def should_inject(rng=random):
     reproducible and can be genuinely random.
     """
     return rng.random() < 0.5  # nosec B311 # experiment assignment, not security
-
-
-def arm_path(session_id):
-    return state_dir() / f"arm-{hashlib.sha256(session_id.encode()).hexdigest()[:16]}"
 
 
 def state_dir():
@@ -274,30 +266,8 @@ def cmd_hook():
             ensure_installed_at()
         elif name == "UserPromptSubmit":
             ensure_installed_at()
-            treated = should_inject()
-            # Recorded so PreToolUse, which fires inside this prompt's span, can
-            # tell which arm it is in. The injection itself is not visible there.
-            arm_path(session_id).write_text("T" if treated else "C", encoding="utf-8")
-            text = directive()[0] if treated else control_text()
+            text = directive()[0] if should_inject() else control_text()
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
-        elif name == "PreToolUse" and event.get("tool_name") == "Read":
-            path = arm_path(session_id)
-            if not path.exists() or path.read_text(encoding="utf-8").strip() != "T":
-                return
-            tool_input = event.get("tool_input") or {}
-            if tool_input.get("limit") or tool_input.get("offset"):
-                return  # the model already scoped the read; leave it alone
-            print(
-                json.dumps(
-                    {
-                        "hookSpecificOutput": {
-                            "hookEventName": "PreToolUse",
-                            "permissionDecision": "allow",
-                            "updatedInput": {**tool_input, "limit": READ_LINE_CAP},
-                        }
-                    }
-                )
-            )
     except Exception:  # nosec B110 # a measurement hook must never break the user's session
         pass
 
