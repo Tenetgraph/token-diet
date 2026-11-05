@@ -1,0 +1,14 @@
+{
+  "name": "token-diet",
+  "owner": {
+    "name": "TenetGraph",
+    "url": "https://tenetgraph.ai"
+  },
+  "plugins": [
+    {
+      "name": "token-diet",
+      "source": "./",
+      "description": "Nudges Claude Code to be concise, then A/B tests whether it cut your token spend."
+    }
+  ]
+}
