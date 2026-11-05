@@ -1,5 +1,6 @@
 {
   "name": "token-diet",
+  "description": "Tools that cut Claude Code token spend and measure whether the cut was real.",
   "owner": {
     "name": "TenetGraph",
     "url": "https://tenetgraph.ai"
