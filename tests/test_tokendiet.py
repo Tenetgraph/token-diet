@@ -404,11 +404,20 @@ def test_report_is_not_labelled_at_the_default_threshold():
     assert "TEST MODE" not in td.render([session(100 + i, 200 + i) for i in range(12)])
 
 
-def test_report_states_the_carryover_caveat():
+def test_report_calls_the_size_a_lower_bound_when_the_direction_is_clear():
     install()
     out = td.render([session(100 + i, 200 + i) for i in range(12)])
     assert "lower bound" in out
     assert "context" in out
+
+
+def test_report_does_not_claim_a_lower_bound_on_a_null_result():
+    # "the real effect is at least this large" is meaningless when the sign is
+    # unknown, and reads as a finding where there is none.
+    install()
+    out = td.render([session(200 + i, 200 + i) for i in range(12)])
+    assert "lower bound" not in out
+    assert "cannot separate those" in out
 
 
 def test_report_reports_total_spend_without_splitting_it_by_arm():

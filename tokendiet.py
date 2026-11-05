@@ -379,11 +379,24 @@ def render(rows, skipped=0):
         )
 
     spend = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
+    if hi < 0 or lo > 0:
+        # Only meaningful once the direction is established. Saying "at least this
+        # large" about an estimate whose sign is unknown reads as a finding when
+        # the honest answer is that there isn't one.
+        out.append(
+            "\nRead the size as a lower bound. An injected directive stays in the"
+            "\ncontext window, so later untreated turns have still seen it, and that"
+            "\nonly ever shrinks the gap."
+        )
+    else:
+        out.append(
+            "\nCarryover works against detecting anything here: an injected directive"
+            "\nstays in the context window, so later untreated turns have still seen"
+            "\nit. A null result may mean the directive does nothing, or may mean both"
+            "\narms ended up treated. This design cannot separate those."
+        )
     out.append(
-        "\nRead this as a lower bound. An injected directive stays in the context"
-        "\nwindow, so later untreated turns have still seen it, and that only ever"
-        "\nshrinks the gap. The real effect is at least this large."
-        f"\n\nThe directive costs ~{len(text) // 4} tokens on each treated turn."
+        f"\nThe directive costs ~{len(text) // 4} tokens on each treated turn."
         " Because both arms\nshare a session, cost per arm is not separable; "
         f"total API-equivalent spend\nacross these sessions was ${sum(spend):.2f}."
         " Turn count per session is not a\nguardrail in this design. Measured on this machine only."
