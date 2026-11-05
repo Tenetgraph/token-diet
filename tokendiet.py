@@ -1,8 +1,13 @@
 """Token Diet: nudge Claude Code to be concise, then measure whether it worked.
 
 Every session is coin-flipped from its id: half get a conciseness directive
-injected at SessionStart, half get nothing. Both are measured identically from
-the transcript, so the baseline is your own untreated sessions.
+injected at SessionStart, half get nothing. Both are measured identically by
+reading Claude Code's own transcripts, so the baseline is your own untreated
+sessions.
+
+Measurement reads transcripts live rather than waiting for a session to end.
+A session that stays open for days still counts, which matters because the
+long sessions are the expensive ones.
 
 Local only. Nothing leaves the machine.
 """
@@ -18,8 +23,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent
+PROJECTS = Path.home() / ".claude" / "projects"
 GATE = 30  # sessions per arm before any number is shown
 BOOT = 4000
+#: First line of the directive. Its presence in an ``attachment`` record proves
+#: the SessionStart injection actually reached the model. Matching only on
+#: attachments matters: a session that merely *discusses* the directive (such as
+#: one editing this repo) carries the same text in ordinary assistant output.
+INJECTED_MARKER = "Keep this session token-efficient"
 
 
 def directive():
@@ -32,16 +43,62 @@ def arm(session_id):
     return "treatment" if int(digest[:8], 16) % 2 else "control"
 
 
-def store():
+def state_dir():
     base = os.environ.get("TOKEN_DIET_DIR") or Path.home() / ".claude" / "token-diet"
     path = Path(base)
     path.mkdir(parents=True, exist_ok=True)
-    return path / "sessions.jsonl"
+    return path
+
+
+def ts(value):
+    """Parse an ISO-8601 stamp, tolerating a trailing ``Z``."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def installed_at():
+    """When the experiment started. Sessions older than this were never randomized."""
+    path = state_dir() / "installed_at.txt"
+    if not path.exists():
+        return None
+    return ts(path.read_text(encoding="utf-8").strip())
+
+
+def ensure_installed_at():
+    path = state_dir() / "installed_at.txt"
+    if not path.exists():
+        path.write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"), encoding="utf-8")
+
+
+def started_at(transcript_path, limit=200):
+    """Session start time: the first parseable ``timestamp`` in the transcript.
+
+    The opening record is not reliably timestamped — ``last-prompt`` and
+    ``ai-title`` rows carry no ``timestamp`` key — so scan forward a little
+    rather than trusting line one. Returns None when no stamp is found, which
+    callers must treat as unknown, never as recent.
+    """
+    with open(transcript_path, encoding="utf-8", errors="replace") as fh:
+        for i, line in enumerate(fh):
+            if i >= limit:
+                break
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            got = ts(rec.get("timestamp"))
+            if got is not None:
+                return got
+    return None
 
 
 def parse(transcript_path, session_id):
-    """Stream the transcript once. Returns a session record, or None if empty."""
-    outs, models, cost, unknown = [], Counter(), None, False
+    """Stream one transcript. Returns a session record, or None if it has no turns."""
+    outs, models, cost, unknown, injected = [], Counter(), None, False, False
     seen = set()
     with open(transcript_path, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
@@ -55,6 +112,9 @@ def parse(transcript_path, session_id):
             if kind == "cost-state":
                 cost = rec.get("totalCostUSD")
                 unknown = bool(rec.get("hasUnknownModelCost"))
+            elif kind == "attachment":
+                if not injected and INJECTED_MARKER in json.dumps(rec):
+                    injected = True
             elif kind == "assistant" and not rec.get("isSidechain"):
                 if rec.get("sessionId") not in (None, session_id):
                     continue  # resumed transcript carrying another session
@@ -70,10 +130,10 @@ def parse(transcript_path, session_id):
     if not outs:
         return None
     return {
-        "v": 1,
+        "v": 2,
         "sid": hashlib.sha256(session_id.encode()).hexdigest()[:16],
         "arm": arm(session_id),
-        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "injected": injected,
         "model": models.most_common(1)[0][0] if models else None,
         "turns": len(outs),
         "out_median": statistics.median(outs),
@@ -82,23 +142,73 @@ def parse(transcript_path, session_id):
     }
 
 
+def scan():
+    """Parse every session transcript started after install. Returns (rows, skipped).
+
+    ``projects/*/*.jsonl`` matches main-session transcripts only; subagent
+    transcripts live one level deeper under ``<session>/subagents/`` and are
+    excluded by the glob, which is what we want since sidechain traffic never
+    sees the injected directive.
+    """
+    since = installed_at()
+    if since is None:
+        return [], 0
+    cache_path = state_dir() / "cache.json"
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    rows, fresh, skipped = [], {}, 0
+    for path in sorted(PROJECTS.glob("*/*.jsonl")):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        # Hashed so the cache never stores a path, which would leak project
+        # and directory names the records themselves deliberately omit.
+        key = hashlib.sha256(str(path).encode()).hexdigest()[:16]
+        stamp = [stat.st_size, int(stat.st_mtime)]
+        hit = cache.get(key)
+        if hit and hit.get("stamp") == stamp:
+            fresh[key] = hit
+            if hit.get("rec"):
+                rows.append(hit["rec"])
+            else:
+                skipped += hit.get("skipped", 0)
+            continue
+        try:
+            began = started_at(path)
+            # Fail closed on unknown age. A session that started before the
+            # install was never randomized, so counting it would turn the
+            # experiment into a confounded before/after comparison.
+            if began is None or began < since:
+                fresh[key] = {"stamp": stamp, "rec": None, "skipped": 1}
+                skipped += 1
+                continue
+            rec = parse(path, path.stem)
+        except OSError:
+            continue
+        fresh[key] = {"stamp": stamp, "rec": rec, "skipped": 0}
+        if rec:
+            rows.append(rec)
+    try:
+        cache_path.write_text(json.dumps(fresh), encoding="utf-8")
+    except OSError:
+        pass
+    return rows, skipped
+
+
 def cmd_hook():
-    """Dispatch SessionStart / SessionEnd. Must always exit 0 with clean stdout."""
+    """Inject the directive on SessionStart. Must always exit 0 with clean stdout."""
     try:
         event = json.load(sys.stdin)
         session_id = event.get("session_id") or ""
-        name = event.get("hook_event_name")
-        if not session_id:
+        if not session_id or event.get("hook_event_name") != "SessionStart":
             return
-        if name == "SessionStart":
-            if arm(session_id) == "treatment":
-                text, _ = directive()
-                print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
-        elif name == "SessionEnd":
-            record = parse(event.get("transcript_path") or "", session_id)
-            if record:
-                with open(store(), "a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(record) + "\n")
+        ensure_installed_at()
+        if arm(session_id) == "treatment":
+            text, _ = directive()
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
     except Exception:  # nosec B110 # a measurement hook must never break the user's session
         pass
 
@@ -113,7 +223,10 @@ def boot_ci(treat, ctrl, n=BOOT, seed=0x5EED):
     rng = random.Random(seed)  # nosec B311 # statistical resampling, not security
     draws = []
     for _ in range(n):
-        got = effect([treat[rng.randrange(len(treat))] for _ in treat], [ctrl[rng.randrange(len(ctrl))] for _ in ctrl])
+        got = effect(
+            [treat[rng.randrange(len(treat))] for _ in treat],
+            [ctrl[rng.randrange(len(ctrl))] for _ in ctrl],
+        )
         if got is not None:
             draws.append(got)
     if not draws:
@@ -142,27 +255,31 @@ def measure(treat, ctrl, field):
     return None if point is None or ci is None else (point, ci)
 
 
-def load():
-    path = store()
-    if not path.exists():
-        return []
-    rows = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            rows.append(json.loads(line))
-        except ValueError:
-            continue
-    return [r for r in rows if r.get("v") == 1 and r.get("arm")]
-
-
 def cmd_report():
-    print(render(load()))
+    rows, skipped = scan()
+    print(render(rows, skipped))
 
 
-def render(rows):
+def render(rows, skipped=0):
     text, version = directive()
+    if installed_at() is None:
+        return "Token Diet — not started yet. Open a new Claude Code session to begin."
+    # A treatment session with no injection record means the hook did not run.
+    broken = [r for r in rows if r["arm"] == "treatment" and not r.get("injected")]
+    rows = [r for r in rows if not (r["arm"] == "treatment" and not r.get("injected"))]
+
+    notes = []
+    if skipped:
+        notes.append(f"{skipped} session(s) predate the install and are excluded.")
+    if broken:
+        notes.append(f"{len(broken)} treatment session(s) excluded: the directive never reached the model.")
+    tail = "\n\n" + "\n".join(notes) if notes else ""
+
     if not rows:
-        return "Token Diet — no sessions recorded yet. Run a few sessions and check back."
+        return (
+            "Token Diet — no sessions measured yet. Open a new Claude Code session; "
+            "this one is counted as soon as it has a reply."
+        ) + tail
 
     models = Counter(r["model"] for r in rows if r.get("model"))
     model = models.most_common(1)[0][0] if models else "unknown"
@@ -182,7 +299,7 @@ def render(rows):
             "\nper arm, any number we printed would be noise."
             f"\n\nDirective in use (d:{version}):\n\n{text}"
         )
-        return "\n".join(out)
+        return "\n".join(out) + tail
 
     n = min(len(treat), len(ctrl))
     tier = "preliminary" if n < 100 else "measured" if n < 300 else "well-powered"
@@ -230,9 +347,10 @@ def render(rows):
     out.append(
         f"\nThe directive itself costs ~{len(text) // 4} tokens per treatment "
         "session,\nalready included above. Cost is API-equivalent; subscription "
-        "plans do\nnot bill per token. Measured on this machine only."
+        "plans do\nnot bill per token. Open sessions are included as they stand. "
+        "Measured\non this machine only."
     )
-    return "\n".join(out)
+    return "\n".join(out) + tail
 
 
 def main():

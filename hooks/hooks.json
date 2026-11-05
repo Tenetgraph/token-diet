@@ -11,17 +11,6 @@
         ],
         "description": "Token Diet: inject the conciseness directive in treatment sessions"
       }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/tokendiet.py\" hook"
-          }
-        ],
-        "description": "Token Diet: record this session's token usage locally"
-      }
     ]
   }
 }

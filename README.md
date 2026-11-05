@@ -13,9 +13,17 @@ Every session is coin-flipped from its session id:
 - **Treatment (~50%)** — a short conciseness directive is injected at session start.
 - **Control (~50%)** — nothing is injected.
 
-Both arms are measured identically from Claude Code's own transcript, which records
+Both arms are measured identically from Claude Code's own transcripts, which record
 per-message token usage and a per-model cost figure. `/token-diet` compares the two
 groups.
+
+Measurement reads transcripts **live**, so a session counts as soon as it has a reply
+and keeps counting as it grows. It does not wait for you to close anything — which
+matters, because if measurement only happened at session close it would quietly
+exclude your longest-running sessions, and those are the expensive ones.
+
+The directive's arrival is verified rather than assumed: a treatment session that
+somehow never received it is excluded and reported, not counted as treated.
 
 So the baseline is **your own untreated sessions, collected concurrently** — not a
 published average, not a guess, and not a before/after comparison that would be
@@ -62,10 +70,10 @@ option.
 
 Local only. There is no network code in this plugin.
 
-- Records go to `~/.claude/token-diet/sessions.jsonl`, one line per session.
-- Session ids are SHA-256 hashed before storage. No prompts, file contents, file paths,
-  or project names are ever recorded — only counts.
-- Delete that file to reset the experiment.
+- State lives in `~/.claude/token-diet/`: an install timestamp and a parse cache.
+- Session ids and transcript paths are SHA-256 hashed before storage. No prompts, file
+  contents, file paths, or project names are ever recorded — only counts.
+- `rm -rf ~/.claude/token-diet` resets the experiment.
 
 ## Limitations
 
@@ -74,9 +82,10 @@ Local only. There is no network code in this plugin.
 - Only your dominant model is compared, since token economics differ per model.
 - "API-equivalent cost" is Anthropic's per-token figure. On Pro/Max subscriptions there
   is no marginal per-token charge, so treat it as a consistent yardstick, not a bill.
-- `SessionEnd` may not fire if Claude Code is killed hard, so some sessions go
-  unrecorded. Missingness is random with respect to arm, so it costs precision rather
-  than introducing bias.
+- Only sessions started after install count. Earlier sessions were never randomized,
+  so including them would turn the experiment into a confounded before/after
+  comparison. A session whose age can't be established is excluded too.
+- Open sessions are measured as they stand, so their numbers move as they grow.
 - Results describe your sessions on your machine. They don't generalise to your team.
 
 ## Uninstall
