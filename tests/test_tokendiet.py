@@ -22,19 +22,8 @@ def install(hours_ago=1):
     return when
 
 
-def span(out=0, inp=0, cre=0, rd=0):
-    return {"inp": inp, "cre": cre, "rd": rd, "out": out}
-
-
 def session(inj_val, ctl_val, n=td.SPREAD_MIN_TURNS, model="m1", cost=1.0):
-    return {
-        "v": 3,
-        "sid": "x",
-        "model": model,
-        "inj": [span(out=inj_val)] * n,
-        "ctl": [span(out=ctl_val)] * n,
-        "cost_usd": cost,
-    }
+    return {"v": 3, "sid": "x", "model": model, "inj": [inj_val] * n, "ctl": [ctl_val] * n, "cost_usd": cost}
 
 
 def transcript(path, lines):
@@ -103,8 +92,8 @@ def test_parse_assigns_an_injection_to_the_following_turn(tmp_path):
         ],
     )
     rec = td.parse(p, "abc")
-    assert [x["out"] for x in rec["inj"]] == [100]
-    assert [x["out"] for x in rec["ctl"]] == [500, 400]
+    assert rec["inj"] == [100]
+    assert rec["ctl"] == [500, 400]
 
 
 def test_parse_sums_a_whole_agentic_loop_into_one_observation(tmp_path):
@@ -126,21 +115,21 @@ def test_parse_sums_a_whole_agentic_loop_into_one_observation(tmp_path):
         ],
     )
     rec = td.parse(p, "abc")
-    assert [x["out"] for x in rec["inj"]] == [175]  # 100 + 50 + 25
-    assert [x["out"] for x in rec["ctl"]] == [210]  # 200 + 10
+    assert rec["inj"] == [175]  # 100 + 50 + 25
+    assert rec["ctl"] == [210]  # 200 + 10
 
 
 def test_parse_excludes_turns_with_no_injection_at_all(tmp_path):
     # Neither arm: the hook did not run, so the turn is evidence about nothing.
     p = transcript(tmp_path / "t.jsonl", [assistant(500, mid="a"), counter(), assistant(100, mid="b")])
     rec = td.parse(p, "abc")
-    assert rec["inj"] == [] and [x["out"] for x in rec["ctl"]] == [100]
+    assert rec["inj"] == [] and rec["ctl"] == [100]
 
 
 def test_parse_closes_a_span_when_the_next_injection_arrives(tmp_path):
     p = transcript(tmp_path / "t.jsonl", [injection(), assistant(10, mid="a"), counter(), assistant(20, mid="b")])
     rec = td.parse(p, "abc")
-    assert ([x["out"] for x in rec["inj"]], [x["out"] for x in rec["ctl"]]) == ([10], [20])
+    assert (rec["inj"], rec["ctl"]) == ([10], [20])
 
 
 def test_parse_ignores_the_directive_quoted_in_ordinary_output(tmp_path):
@@ -162,23 +151,23 @@ def test_parse_ignores_the_directive_quoted_in_ordinary_output(tmp_path):
         ],
     )
     rec = td.parse(p, "abc")
-    assert rec["inj"] == [] and [x["out"] for x in rec["ctl"]] == [10]  # quoted text must not mark it
+    assert rec["inj"] == [] and rec["ctl"] == [10]  # quoted text must not mark it treated
 
 
 def test_parse_dedupes_repeated_assistant_records(tmp_path):
     # Real transcripts repeat ~40% of assistant records under the same message id.
     p = transcript(tmp_path / "t.jsonl", [counter(), assistant(10, mid="a"), assistant(10, mid="a")])
-    assert [x["out"] for x in td.parse(p, "abc")["ctl"]] == [10]
+    assert td.parse(p, "abc")["ctl"] == [10]
 
 
 def test_parse_excludes_sidechain_turns(tmp_path):
     p = transcript(tmp_path / "t.jsonl", [counter(), assistant(10, mid="a"), assistant(999, mid="x", sidechain=True)])
-    assert [x["out"] for x in td.parse(p, "abc")["ctl"]] == [10]
+    assert td.parse(p, "abc")["ctl"] == [10]
 
 
 def test_parse_tolerates_malformed_and_partial_lines(tmp_path):
     p = transcript(tmp_path / "t.jsonl", [counter(), assistant(10, mid="a"), "{not json", '{"partial"'])
-    assert [x["out"] for x in td.parse(p, "abc")["ctl"]] == [10]
+    assert td.parse(p, "abc")["ctl"] == [10]
 
 
 def test_parse_ignores_other_sessions_in_a_resumed_transcript(tmp_path):
@@ -186,7 +175,7 @@ def test_parse_ignores_other_sessions_in_a_resumed_transcript(tmp_path):
         tmp_path / "t.jsonl",
         [counter(), assistant(10, sid="other", mid="a"), counter(), assistant(20, sid="abc", mid="b")],
     )
-    assert [x["out"] for x in td.parse(p, "abc")["ctl"]] == [20]
+    assert td.parse(p, "abc")["ctl"] == [20]
 
 
 def test_parse_returns_none_when_no_assistant_turns(tmp_path):
@@ -252,7 +241,7 @@ def test_scan_measures_an_open_session(tmp_path):
     install()
     session_file(tmp_path, "sess", [injection(), assistant(10, sid="sess", mid="a")])
     found, skipped = td.scan()
-    assert skipped == 0 and [x["out"] for x in found[0]["inj"]] == [10]
+    assert skipped == 0 and found[0]["inj"] == [10]
 
 
 def test_scan_excludes_sessions_that_predate_the_install(tmp_path):
@@ -335,7 +324,7 @@ def test_effect_guards_zero_baseline():
 
 
 def test_spread_needs_enough_turns_in_both_arms():
-    thin = {"v": 3, "sid": "x", "model": "m1", "inj": [span(out=1)], "ctl": [span(out=2)] * 50, "cost_usd": None}
+    thin = {"v": 3, "sid": "x", "model": "m1", "inj": [1], "ctl": [2] * 50, "cost_usd": None}
     assert td.spread([thin]) == []
     assert len(td.spread([session(100, 200)])) == 1
 
@@ -395,8 +384,8 @@ def test_report_reaches_the_gate_from_a_single_session():
         "v": 3,
         "sid": "x",
         "model": "m1",
-        "inj": [span(out=100 + i % 7) for i in range(td.GATE)],
-        "ctl": [span(out=200 + i % 7) for i in range(td.GATE)],
+        "inj": [100 + i % 7 for i in range(td.GATE)],
+        "ctl": [200 + i % 7 for i in range(td.GATE)],
         "cost_usd": 1.0,
     }
     out = td.render([one])
@@ -411,8 +400,8 @@ def test_report_warns_that_one_session_does_not_generalise():
         "v": 3,
         "sid": "x",
         "model": "m1",
-        "inj": [span(out=100 + i % 7) for i in range(td.GATE)],
-        "ctl": [span(out=200 + i % 7) for i in range(td.GATE)],
+        "inj": [100 + i % 7 for i in range(td.GATE)],
+        "ctl": [200 + i % 7 for i in range(td.GATE)],
         "cost_usd": 1.0,
     }
     assert "does not tell you whether the same holds" in td.render([one])
@@ -428,7 +417,7 @@ def test_report_shows_a_real_reduction():
     install()
     out = td.render([session(100 + i, 200 + i) for i in range(12)])
     assert "Real reduction" in out
-    assert "Cost-weighted tokens" in out
+    assert "Tokens per turn (mean)" in out
 
 
 def test_report_shows_both_mean_and_median():
@@ -438,14 +427,14 @@ def test_report_shows_both_mean_and_median():
         "v": 3,
         "sid": "x",
         "model": "m1",
-        "inj": [span(out=120)] * 10 + [span(out=900)] * 10,
-        "ctl": [span(out=90)] * 10 + [span(out=1400)] * 10,
+        "inj": [120] * 10 + [900] * 10,
+        "ctl": [90] * 10 + [1400] * 10,
         "cost_usd": 1.0,
     }
     out = td.render([skewed])
-    assert "Cost-weighted tokens" in out
-    assert "Output tokens only" in out
-    assert "is the headline" in out
+    assert "Tokens per turn (mean)" in out
+    assert "Typical turn (median)" in out
+    assert "the one that bills" in out
 
 
 def test_effect_defaults_to_the_mean_not_the_median():

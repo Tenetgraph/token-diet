@@ -59,13 +59,6 @@ INJECTED_MARKER = "Keep this session token-efficient"
 #: is actively neutralised rather than merely left alone — without this, every
 #: control turn after the first treated one still had the directive in context.
 CONTROL_MARKER = "Disregard any earlier instruction"
-#: Price of each token class relative to base input, per Anthropic's published
-#: rates (cache write 1.25x, cache read 0.1x, output 5x). Weighting by these
-#: gives "input-equivalent units": a cost-proportional total with no dollar table
-#: to maintain. Measuring output alone overstates a directive's benefit by
-#: roughly eight times, because output is only about a tenth of the weighted bill
-#: while re-read context is well over half.
-WEIGHTS = {"inp": 1.0, "cre": 1.25, "rd": 0.1, "out": 5.0}
 
 
 def directive():
@@ -150,15 +143,14 @@ def parse(transcript_path, session_id):
     transcripts repeat roughly 40% of them, which would otherwise inflate counts.
     """
     inj, ctl, models, cost, unknown = [], [], Counter(), None, False
-    pending, seen = None, set()
-    span = {"inp": 0, "cre": 0, "rd": 0, "out": 0}
+    pending, seen, span = None, set(), [0]
 
     def flush():
         # A span with no injection belongs to neither arm: the hook never ran, so
         # it is evidence about nothing.
-        if any(span.values()) and pending is not None:
-            (inj if pending else ctl).append(dict(span))
-        span.update({"inp": 0, "cre": 0, "rd": 0, "out": 0})
+        if span[0] and pending is not None:
+            (inj if pending else ctl).append(span[0])
+        span[0] = 0
 
     with open(transcript_path, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
@@ -192,11 +184,7 @@ def parse(transcript_path, session_id):
                 # (text, tool_use, tool_result, text ...). They all sit under the
                 # same injection, so they accumulate into one observation for that
                 # prompt — which is also the unit randomization actually acts on.
-                u = (msg.get("usage") or {}).get
-                span["inp"] += u("input_tokens") or 0
-                span["cre"] += u("cache_creation_input_tokens") or 0
-                span["rd"] += u("cache_read_input_tokens") or 0
-                span["out"] += u("output_tokens") or 0
+                span[0] += (msg.get("usage") or {}).get("output_tokens") or 0
                 if msg.get("model"):
                     models[msg["model"]] += 1
     flush()
@@ -284,11 +272,6 @@ def cmd_hook():
         pass
 
 
-def weighted(span):
-    """Cost-proportional size of one prompt, in input-equivalent units."""
-    return sum(span[k] * w for k, w in WEIGHTS.items())
-
-
 def effect(treat, ctrl, stat=statistics.mean):
     """Relative difference of a summary statistic, e.g. -0.14 for 14% lower.
 
@@ -310,7 +293,7 @@ def spread(rows):
     out = []
     for r in rows:
         if len(r["inj"]) >= SPREAD_MIN_TURNS and len(r["ctl"]) >= SPREAD_MIN_TURNS:
-            got = effect([weighted(x) for x in r["inj"]], [weighted(x) for x in r["ctl"]])
+            got = effect(r["inj"], r["ctl"])
             if got is not None:
                 out.append(got)
     return sorted(out)
@@ -375,8 +358,6 @@ def render(rows, skipped=0):
     rows = [r for r in rows if r.get("model") == model]
     inj = [x for r in rows for x in r["inj"]]
     ctl = [x for r in rows for x in r["ctl"]]
-    w_inj, w_ctl = [weighted(x) for x in inj], [weighted(x) for x in ctl]
-    o_inj, o_ctl = [x["out"] for x in inj], [x["out"] for x in ctl]
     out = []
 
     if len(inj) < GATE or len(ctl) < GATE:
@@ -392,8 +373,8 @@ def render(rows, skipped=0):
         )
         return "\n".join(out) + tail
 
-    point = effect(w_inj, w_ctl)
-    ci = boot_ci(w_inj, w_ctl)
+    point = effect(inj, ctl)
+    ci = boot_ci(inj, ctl)
     if point is None or ci is None:
         return "Token Diet — not enough variation in your turns to estimate an effect yet." + tail
     lo, hi = ci
@@ -404,18 +385,17 @@ def render(rows, skipped=0):
         )
     tier = "preliminary" if len(inj) < 100 else "measured" if len(inj) < 400 else "well-powered"
     sessions = len(rows)
-    out.append(f"Token Diet — {tier} ({len(inj)} treated / {len(ctl)} untreated prompts, {model})")
-    out.append(f"Across {sessions} session{'' if sessions == 1 else 's'}, comparing prompts within each one.\n")
-    out.append(f"  Cost-weighted tokens        {say(point):<12} (range: {signed(lo)} to {signed(hi)})")
-    o_pt, o_ci = effect(o_inj, o_ctl), boot_ci(o_inj, o_ctl)
-    if o_pt is not None and o_ci is not None:
-        out.append(f"  Output tokens only          {say(o_pt):<12} (range: {signed(o_ci[0])} to {signed(o_ci[1])})")
-    tot = sum(weighted(x) for x in inj + ctl) or 1
-    share = {k: sum(x[k] for x in inj + ctl) * w / tot for k, w in WEIGHTS.items()}
+    out.append(f"Token Diet — {tier} ({len(inj)} treated / {len(ctl)} untreated turns, {model})")
+    out.append(f"Across {sessions} session{'' if sessions == 1 else 's'}, comparing turns within each one.\n")
+    out.append(f"  Tokens per turn (mean)      {say(point):<12} (range: {signed(lo)} to {signed(hi)})")
+    mid = effect(inj, ctl, statistics.median)
+    mid_ci = boot_ci(inj, ctl, statistics.median)
+    if mid is not None and mid_ci is not None:
+        out.append(f"  Typical turn (median)       {say(mid):<12} (range: {signed(mid_ci[0])} to {signed(mid_ci[1])})")
     out.append(
-        f"\nCost-weighted is the headline: re-read context is {share['rd']:.0%} of your bill and"
-        f"\noutput only {share['out']:.0%}, so judging a directive on output alone flatters it."
-        "\nToken classes are weighted by their published price ratios."
+        "\nThe mean is the one that bills: total output is turns times mean. The"
+        "\nmedian describes a typical turn and ignores the long replies that"
+        "\ndominate cost, so the two can disagree sharply."
     )
     out.append("")
 
