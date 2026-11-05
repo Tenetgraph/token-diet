@@ -45,6 +45,10 @@ def injection():
     return {"type": "attachment", "content": td.INJECTED_MARKER + " ..."}
 
 
+def counter():
+    return {"type": "attachment", "content": td.CONTROL_MARKER + " ..."}
+
+
 def session_file(tmp_path, sid, lines, when=None):
     first = {
         "type": "queue-operation",
@@ -79,10 +83,12 @@ def test_parse_assigns_an_injection_to_the_following_turn(tmp_path):
     p = transcript(
         tmp_path / "t.jsonl",
         [
-            assistant(500, mid="a"),  # untreated
+            counter(),
+            assistant(500, mid="a"),  # control
             injection(),
             assistant(100, mid="b"),  # treated
-            assistant(400, mid="c"),  # untreated again
+            counter(),
+            assistant(400, mid="c"),  # control
         ],
     )
     rec = td.parse(p, "abc")
@@ -90,8 +96,15 @@ def test_parse_assigns_an_injection_to_the_following_turn(tmp_path):
     assert rec["ctl"] == [500, 400]
 
 
+def test_parse_excludes_turns_with_no_injection_at_all(tmp_path):
+    # Neither arm: the hook did not run, so the turn is evidence about nothing.
+    p = transcript(tmp_path / "t.jsonl", [assistant(500, mid="a"), counter(), assistant(100, mid="b")])
+    rec = td.parse(p, "abc")
+    assert rec["inj"] == [] and rec["ctl"] == [100]
+
+
 def test_parse_does_not_let_one_injection_mark_two_turns(tmp_path):
-    p = transcript(tmp_path / "t.jsonl", [injection(), assistant(10, mid="a"), assistant(20, mid="b")])
+    p = transcript(tmp_path / "t.jsonl", [injection(), assistant(10, mid="a"), counter(), assistant(20, mid="b")])
     rec = td.parse(p, "abc")
     assert (rec["inj"], rec["ctl"]) == ([10], [20])
 
@@ -101,6 +114,7 @@ def test_parse_ignores_the_directive_quoted_in_ordinary_output(tmp_path):
     p = transcript(
         tmp_path / "t.jsonl",
         [
+            counter(),
             {
                 "type": "assistant",
                 "sessionId": "abc",
@@ -113,27 +127,31 @@ def test_parse_ignores_the_directive_quoted_in_ordinary_output(tmp_path):
             },
         ],
     )
-    assert td.parse(p, "abc")["inj"] == []
+    rec = td.parse(p, "abc")
+    assert rec["inj"] == [] and rec["ctl"] == [10]  # quoted text must not mark it treated
 
 
 def test_parse_dedupes_repeated_assistant_records(tmp_path):
     # Real transcripts repeat ~40% of assistant records under the same message id.
-    p = transcript(tmp_path / "t.jsonl", [assistant(10, mid="a"), assistant(10, mid="a")])
+    p = transcript(tmp_path / "t.jsonl", [counter(), assistant(10, mid="a"), assistant(10, mid="a")])
     assert td.parse(p, "abc")["ctl"] == [10]
 
 
 def test_parse_excludes_sidechain_turns(tmp_path):
-    p = transcript(tmp_path / "t.jsonl", [assistant(10, mid="a"), assistant(999, mid="x", sidechain=True)])
+    p = transcript(tmp_path / "t.jsonl", [counter(), assistant(10, mid="a"), assistant(999, mid="x", sidechain=True)])
     assert td.parse(p, "abc")["ctl"] == [10]
 
 
 def test_parse_tolerates_malformed_and_partial_lines(tmp_path):
-    p = transcript(tmp_path / "t.jsonl", [assistant(10, mid="a"), "{not json", '{"partial"'])
+    p = transcript(tmp_path / "t.jsonl", [counter(), assistant(10, mid="a"), "{not json", '{"partial"'])
     assert td.parse(p, "abc")["ctl"] == [10]
 
 
 def test_parse_ignores_other_sessions_in_a_resumed_transcript(tmp_path):
-    p = transcript(tmp_path / "t.jsonl", [assistant(10, sid="other", mid="a"), assistant(20, sid="abc", mid="b")])
+    p = transcript(
+        tmp_path / "t.jsonl",
+        [counter(), assistant(10, sid="other", mid="a"), counter(), assistant(20, sid="abc", mid="b")],
+    )
     assert td.parse(p, "abc")["ctl"] == [20]
 
 
@@ -145,6 +163,7 @@ def test_parse_keeps_the_last_cost_state(tmp_path):
     p = transcript(
         tmp_path / "t.jsonl",
         [
+            counter(),
             assistant(10, mid="a"),
             {"type": "cost-state", "totalCostUSD": 0.5, "hasUnknownModelCost": False},
             {"type": "cost-state", "totalCostUSD": 1.25, "hasUnknownModelCost": False},
@@ -157,6 +176,7 @@ def test_parse_drops_cost_when_model_cost_unknown(tmp_path):
     p = transcript(
         tmp_path / "t.jsonl",
         [
+            counter(),
             assistant(10, mid="a"),
             {"type": "cost-state", "totalCostUSD": 9.0, "hasUnknownModelCost": True},
         ],
@@ -190,7 +210,7 @@ def test_scan_excludes_a_session_of_unknown_age(tmp_path):
 
 
 def test_scan_returns_nothing_before_install(tmp_path):
-    session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
+    session_file(tmp_path, "sess", [counter(), assistant(10, sid="sess", mid="a")])
     assert td.scan() == ([], 0)
 
 
@@ -210,7 +230,7 @@ def test_scan_excludes_sessions_that_predate_the_install(tmp_path):
 
 def test_scan_caches_unchanged_files(tmp_path, monkeypatch):
     install()
-    session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
+    session_file(tmp_path, "sess", [counter(), assistant(10, sid="sess", mid="a")])
     assert len(td.scan()[0]) == 1
     monkeypatch.setattr(td, "parse", lambda *a, **k: pytest.fail("re-parsed a cached file"))
     assert len(td.scan()[0]) == 1
@@ -218,7 +238,7 @@ def test_scan_caches_unchanged_files(tmp_path, monkeypatch):
 
 def test_scan_skips_subagent_transcripts(tmp_path):
     install()
-    session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
+    session_file(tmp_path, "sess", [counter(), assistant(10, sid="sess", mid="a")])
     transcript(
         tmp_path / "projects" / "proj" / "sess" / "subagents" / "agent-1.jsonl", [assistant(999, sid="sess", mid="z")]
     )
@@ -227,7 +247,7 @@ def test_scan_skips_subagent_transcripts(tmp_path):
 
 def test_scan_stores_no_paths(tmp_path):
     install()
-    session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
+    session_file(tmp_path, "sess", [counter(), assistant(10, sid="sess", mid="a")])
     td.scan()
     assert "projects" not in (td.state_dir() / "cache.json").read_text(encoding="utf-8")
 
@@ -247,10 +267,12 @@ def test_prompt_submit_injects_on_a_treated_turn(monkeypatch, capsys):
     assert json.loads(out)["hookSpecificOutput"]["additionalContext"].startswith(td.INJECTED_MARKER)
 
 
-def test_prompt_submit_is_silent_on_an_untreated_turn(monkeypatch, capsys):
+def test_prompt_submit_injects_the_neutraliser_on_an_untreated_turn(monkeypatch, capsys):
+    # Control turns are actively neutralised. Left alone they would still carry
+    # the directive from an earlier treated turn, so both arms were treated.
     monkeypatch.setattr(td, "should_inject", lambda *a: False)
     out = run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "x"})
-    assert out == ""
+    assert json.loads(out)["hookSpecificOutput"]["additionalContext"].startswith(td.CONTROL_MARKER)
 
 
 def test_session_start_records_the_install_time_without_injecting(monkeypatch, capsys):

@@ -54,11 +54,20 @@ BOOT_CAP = 800
 #: turn that follows as treated. Matching only attachments matters: a session that
 #: merely *discusses* the directive carries the same text in ordinary output.
 INJECTED_MARKER = "Keep this session token-efficient"
+#: Control turns carry their own injection telling the model to disregard the
+#: directive. Both arms therefore pay the same injection cost, and a control turn
+#: is actively neutralised rather than merely left alone — without this, every
+#: control turn after the first treated one still had the directive in context.
+CONTROL_MARKER = "Disregard any earlier instruction"
 
 
 def directive():
     text = (HOME / "prompts" / "directive.md").read_text(encoding="utf-8").strip()
     return text, hashlib.sha256(text.encode()).hexdigest()[:8]
+
+
+def control_text():
+    return (HOME / "prompts" / "control.md").read_text(encoding="utf-8").strip()
 
 
 def should_inject(rng=random):
@@ -134,7 +143,7 @@ def parse(transcript_path, session_id):
     transcripts repeat roughly 40% of them, which would otherwise inflate counts.
     """
     inj, ctl, models, cost, unknown = [], [], Counter(), None, False
-    pending, seen = False, set()
+    pending, seen = None, set()
     with open(transcript_path, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh):
             if i > 500_000:
@@ -148,8 +157,12 @@ def parse(transcript_path, session_id):
                 cost = rec.get("totalCostUSD")
                 unknown = bool(rec.get("hasUnknownModelCost"))
             elif kind == "attachment":
-                if not pending and INJECTED_MARKER in json.dumps(rec):
-                    pending = True
+                if pending is None:
+                    blob = json.dumps(rec)
+                    if INJECTED_MARKER in blob:
+                        pending = True
+                    elif CONTROL_MARKER in blob:
+                        pending = False
             elif kind == "assistant" and not rec.get("isSidechain"):
                 if rec.get("sessionId") not in (None, session_id):
                     continue  # resumed transcript carrying another session
@@ -160,8 +173,13 @@ def parse(transcript_path, session_id):
                 if mid:
                     seen.add(mid)
                 out = (msg.get("usage") or {}).get("output_tokens") or 0
-                (inj if pending else ctl).append(out)
-                pending = False
+                # A turn with no injection at all belongs to neither arm: the hook
+                # did not run, so it is not evidence about either condition.
+                if pending is True:
+                    inj.append(out)
+                elif pending is False:
+                    ctl.append(out)
+                pending = None
                 if msg.get("model"):
                     models[msg["model"]] += 1
     if not inj and not ctl:
@@ -242,11 +260,8 @@ def cmd_hook():
             ensure_installed_at()
         elif name == "UserPromptSubmit":
             ensure_installed_at()
-            if should_inject():
-                text, _ = directive()
-                print(
-                    json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}})
-                )
+            text = directive()[0] if should_inject() else control_text()
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     except Exception:  # nosec B110 # a measurement hook must never break the user's session
         pass
 
