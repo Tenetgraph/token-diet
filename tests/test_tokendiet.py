@@ -398,9 +398,9 @@ def test_effect_defaults_to_the_mean_not_the_median():
     assert td.effect(treat, ctrl, statistics.median) == pytest.approx(0.0)
 
 
-def test_report_calls_a_null_result_inconclusive():
+def test_report_says_nothing_on_a_null_result():
     install()
-    assert "Within noise" in td.render([session(200 + i, 200 + i) for i in range(12)])
+    assert "Real" not in td.render([session(200 + i, 200 + i) for i in range(12)])
 
 
 def test_report_admits_when_it_made_things_worse():

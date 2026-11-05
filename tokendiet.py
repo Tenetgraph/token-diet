@@ -395,8 +395,6 @@ def render(rows, skipped=0):
         out.append("Real reduction: the whole range is below zero.")
     elif lo > 0:
         out.append("Real increase: the whole range is above zero. Disable it from the /plugin menu.")
-    else:
-        out.append("Within noise: the range includes zero.")
 
     spend = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
     if hi < 0 or lo > 0:
