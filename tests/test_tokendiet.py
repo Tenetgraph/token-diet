@@ -306,6 +306,71 @@ def test_session_start_records_the_install_time_without_injecting(monkeypatch, c
     assert td.installed_at() == first  # not bumped by later sessions
 
 
+def test_read_is_capped_on_a_treated_turn(monkeypatch, capsys):
+    monkeypatch.setattr(td, "should_inject", lambda *a: True)
+    run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "x"})
+    out = run_hook(
+        monkeypatch,
+        capsys,
+        {
+            "hook_event_name": "PreToolUse",
+            "session_id": "s",
+            "tool_name": "Read",
+            "tool_input": {"file_path": "/a/b.py"},
+        },
+    )
+    got = json.loads(out)["hookSpecificOutput"]
+    assert got["updatedInput"] == {"file_path": "/a/b.py", "limit": td.READ_LINE_CAP}
+
+
+def test_read_is_untouched_on_an_untreated_turn(monkeypatch, capsys):
+    monkeypatch.setattr(td, "should_inject", lambda *a: False)
+    run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "x"})
+    out = run_hook(
+        monkeypatch,
+        capsys,
+        {
+            "hook_event_name": "PreToolUse",
+            "session_id": "s",
+            "tool_name": "Read",
+            "tool_input": {"file_path": "/a/b.py"},
+        },
+    )
+    assert out == ""
+
+
+def test_read_already_scoped_by_the_model_is_left_alone(monkeypatch, capsys):
+    # Overriding an explicit range would corrupt a deliberate paged read.
+    monkeypatch.setattr(td, "should_inject", lambda *a: True)
+    run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "x"})
+    out = run_hook(
+        monkeypatch,
+        capsys,
+        {
+            "hook_event_name": "PreToolUse",
+            "session_id": "s",
+            "tool_name": "Read",
+            "tool_input": {"file_path": "/a/b.py", "offset": 100, "limit": 50},
+        },
+    )
+    assert out == ""
+
+
+def test_read_is_untouched_when_the_arm_is_unknown(monkeypatch, capsys):
+    # No UserPromptSubmit ran, so there is no arm on record: do nothing.
+    out = run_hook(
+        monkeypatch,
+        capsys,
+        {
+            "hook_event_name": "PreToolUse",
+            "session_id": "never-seen",
+            "tool_name": "Read",
+            "tool_input": {"file_path": "/a/b.py"},
+        },
+    )
+    assert out == ""
+
+
 def test_hook_never_raises_or_prints_on_bad_input(monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("not json at all"))
     td.cmd_hook()

@@ -22,6 +22,18 @@
         ],
         "description": "Token Diet: inject the conciseness directive on treated turns"
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/tokendiet.py\" hook"
+          }
+        ],
+        "description": "Token Diet: cap unbounded Read calls on treated turns"
+      }
     ]
   }
 }
