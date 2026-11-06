@@ -11,6 +11,7 @@ hold a compacted and an uncompacted turn side by side in one conversation.
 Local only. Nothing leaves the machine.
 """
 
+import glob
 import hashlib
 import json
 import os
@@ -53,8 +54,14 @@ def sid_hash(session_id):
     return hashlib.sha256(session_id.encode()).hexdigest()[:8]
 
 
+def transcript_for(session_id):
+    """The transcript file for a session, if it exists yet."""
+    hits = glob.glob(str(PROJECTS / "*" / f"{session_id}.jsonl"))
+    return hits[0] if hits else None
+
+
 def assignments():
-    """Every session assigned so far, as {sid_hash: arm}."""
+    """Every session assigned so far, as {sid_hash: {arm, offset}}."""
     path = state_dir() / "arms.jsonl"
     if not path.exists():
         return {}
@@ -65,7 +72,7 @@ def assignments():
         except ValueError:
             continue
         if rec.get("sid") and rec.get("arm"):
-            out[rec["sid"]] = rec["arm"]
+            out[rec["sid"]] = {"arm": rec["arm"], "offset": rec.get("offset") or 0}
     return out
 
 
@@ -89,16 +96,21 @@ def assign_arm(session_id):
     key = sid_hash(session_id)
     known = assignments()
     if key in known:
-        return known[key]
-    counts = Counter(known.values())
+        return known[key]["arm"]
+    counts = Counter(v["arm"] for v in known.values())
     if counts["treated"] == counts["control"]:
         # Tie broken by the id, so assignment stays arbitrary rather than
         # tracking the order sessions happen to start in.
         chosen = "treated" if int(key, 16) % 2 else "control"
     else:
         chosen = "treated" if counts["treated"] < counts["control"] else "control"
+    # A session may be weeks old by the time it is assigned, so everything it
+    # already spent must be excluded. Recording the transcript size here lets
+    # the report count only what accrues from this point on.
+    path = transcript_for(session_id)
+    offset = os.path.getsize(path) if path else 0
     with open(state_dir() / "arms.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"sid": key, "arm": chosen}) + "\n")
+        fh.write(json.dumps({"sid": key, "arm": chosen, "offset": offset}) + "\n")
     return chosen
 
 
@@ -108,7 +120,14 @@ def arm_of(session_id):
     Read-only: reporting must never create an assignment, or a session that
     predates the experiment would be dealt into it retroactively.
     """
-    return assignments().get(sid_hash(session_id))
+    got = assignments().get(sid_hash(session_id))
+    return got["arm"] if got else None
+
+
+def offset_of(session_id):
+    """Where in the transcript this session's measurement starts."""
+    got = assignments().get(sid_hash(session_id))
+    return got["offset"] if got else 0
 
 
 def state_dir():
@@ -208,14 +227,17 @@ def log_session_start(event, context, compacted):
         fh.write(json.dumps(row) + "\n")
 
 
-def parse(transcript_path, session_id):
-    """Totals for one session. Assistant records are deduplicated on message id:
+def parse(transcript_path, session_id, offset=0):
+    """Totals for one session, counting only from ``offset`` onward. Assistant records are deduplicated on message id:
     real transcripts repeat roughly 40% of them, which would inflate every count.
     """
     tot = {"inp": 0, "cre": 0, "rd": 0, "out": 0}
     models, cost, unknown, prompts, compactions, injected = Counter(), None, False, 0, 0, False
     seen = set()
     with open(transcript_path, encoding="utf-8", errors="replace") as fh:
+        if offset:
+            fh.seek(offset)
+            fh.readline()  # discard the partial line the offset landed inside
         for i, line in enumerate(fh):
             if i > 500_000:
                 break
@@ -308,7 +330,7 @@ def scan():
                 fresh[key] = {"stamp": stamp, "rec": None, "skipped": 1}
                 skipped += 1
                 continue
-            rec = parse(path, path.stem)
+            rec = parse(path, path.stem, offset_of(path.stem))
         except OSError:
             continue
         if rec and not rec.get("arm"):

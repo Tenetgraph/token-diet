@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -351,10 +352,28 @@ def test_scan_excludes_a_session_of_unknown_age(tmp_path):
 
 def test_scan_measures_a_live_session(tmp_path):
     install()
+    td.assign_arm("sess")  # assigned before it has content
     session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
-    td.assign_arm("sess")
     found, skipped = td.scan()
     assert skipped == 0 and found[0]["out"] == 10
+
+
+def test_only_tokens_after_assignment_are_counted(tmp_path):
+    # A session can be weeks old when it is assigned. Everything it already
+    # spent belongs to neither arm.
+    install()
+    f = session_file(tmp_path, "sess", [assistant(9999, sid="sess", mid="old")])
+    td.assign_arm("sess")  # baseline taken here, after the expensive turn
+    with open(f, "a", encoding="utf-8") as fh:
+        fh.write("\n" + json.dumps(assistant(10, sid="sess", mid="new")))
+    found, _ = td.scan()
+    assert found[0]["out"] == 10  # not 10009
+
+
+def test_offset_skips_the_partial_line_it_lands_in(tmp_path):
+    f = session_file(tmp_path, "sess", [assistant(5000, sid="sess", mid="a"), assistant(7, sid="sess", mid="b")])
+    mid = os.path.getsize(f) - 20  # lands inside the final record
+    assert td.parse(f, "sess", mid) is None  # the partial line is discarded
 
 
 def test_scan_caches_unchanged_files(tmp_path, monkeypatch):
