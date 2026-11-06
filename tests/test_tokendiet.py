@@ -336,11 +336,16 @@ def test_context_size_handles_a_missing_file():
 # --- scanning ---
 
 
-def test_scan_excludes_sessions_predating_the_install(tmp_path):
+def test_scan_includes_an_old_session_once_it_is_assigned(tmp_path):
+    # A session started days ago is still in the experiment if it was assigned
+    # today: its offset already excludes everything it spent beforehand. Gating
+    # on the session's age instead dropped every long-lived workspace session.
     install(hours_ago=1)
     old = datetime.now(timezone.utc) - timedelta(days=3)
+    td.assign_arm("older")
     session_file(tmp_path, "older", [assistant(10, sid="older", mid="a")], when=old)
-    assert td.scan() == ([], 1)
+    found, skipped = td.scan()
+    assert skipped == 0 and found[0]["out"] == 10
 
 
 def test_scan_excludes_a_session_of_unknown_age(tmp_path):
@@ -446,4 +451,4 @@ def test_report_warns_that_few_sessions_are_noisy():
 
 def test_report_mentions_excluded_pre_install_sessions():
     install()
-    assert "predate the install" in td.render([], skipped=3)
+    assert "not in the experiment" in td.render([], skipped=3)

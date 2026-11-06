@@ -297,8 +297,7 @@ def scan():
     projects/*/*.jsonl matches main-session transcripts only; subagent transcripts
     live a level deeper and are excluded by the glob.
     """
-    since = installed_at()
-    if since is None:
+    if installed_at() is None:
         return [], 0
     cache_path = state_dir() / "cache.json"
     try:
@@ -322,19 +321,17 @@ def scan():
             else:
                 skipped += hit.get("skipped", 0)
             continue
+        # Assignment is the gate, not the session's age. A long-lived session
+        # assigned today is in the experiment; its offset already excludes
+        # everything it spent beforehand, so when it first started is irrelevant.
+        if not arm_of(path.stem):
+            fresh[key] = {"stamp": stamp, "rec": None, "skipped": 1}
+            skipped += 1
+            continue
         try:
-            began = started_at(path)
-            # Fail closed on unknown age: a session predating the install was
-            # never randomized, so counting it would make this a before/after.
-            if began is None or began < since:
-                fresh[key] = {"stamp": stamp, "rec": None, "skipped": 1}
-                skipped += 1
-                continue
             rec = parse(path, path.stem, offset_of(path.stem))
         except OSError:
             continue
-        if rec and not rec.get("arm"):
-            rec = None  # never assigned, so never randomized
         fresh[key] = {"stamp": stamp, "rec": rec, "skipped": 0}
         if rec:
             rows.append(rec)
@@ -396,7 +393,7 @@ def render(rows, skipped=0):
     text, version = directive()
     if installed_at() is None:
         return "Token Diet — not started yet. Open a new Claude Code session to begin."
-    tail = f"\n\n{skipped} session(s) predate the install and are excluded." if skipped else ""
+    tail = f"\n\n{skipped} session(s) are not in the experiment (never assigned an arm)." if skipped else ""
     if not rows:
         return "Token Diet — no sessions measured yet. Open a new Claude Code session." + tail
 
