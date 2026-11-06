@@ -446,6 +446,21 @@ def test_report_shows_a_row_for_every_session_immediately():
     assert "treated" in out
 
 
+def test_report_shows_live_context_per_session():
+    install()
+    r = row("treated")
+    r["ctx"] = 456_000
+    out = td.render([r, row("control")])
+    assert "context" in out and "456k" in out
+
+
+def test_scan_records_live_context(tmp_path):
+    install()
+    td.assign_arm("sess")
+    session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a", rd=900, cre=100)])
+    assert td.scan()[0][0]["ctx"] == 1000
+
+
 def test_report_compares_arms_once_both_exist():
     install()
     out = td.render([row("treated", out=800), row("control", out=1000)])

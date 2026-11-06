@@ -370,6 +370,9 @@ def scan():
                 # cost-state is cumulative, so subtract what was already spent.
                 base = cost_baseline(path.stem)
                 rec["cost_usd"] = None if rec["cost_usd"] is None or base is None else rec["cost_usd"] - base
+                # Live context, not a cumulative total: the figure the compaction
+                # threshold is compared against. cache rd sums every call's reads.
+                rec["ctx"] = context_size(str(path))
         except OSError:
             continue
         fresh[key] = {"stamp": stamp, "rec": rec, "skipped": 0}
@@ -439,15 +442,21 @@ def render(rows, skipped=0):
 
     out = [f"Token Diet — {len(rows)} session(s), directive d:{version}\n"]
     out.append(
-        f"  {'session':<9}{'arm':<9}{'prompts':>8}{'output':>9}{'cache rd':>10}{'cache cr':>10}{'comp':>6}{'cost':>9}"
+        f"  {'session':<9}{'arm':<9}{'prompts':>8}{'output':>9}{'cache rd':>10}{'cache cr':>10}"
+        f"{'context':>9}{'comp':>6}{'cost':>9}"
     )
     for r in sorted(rows, key=lambda r: (r["arm"], -(r.get("prompts") or 0))):
         cost = f"${r['cost_usd']:.2f}" if r.get("cost_usd") else "-"
         flag = "" if r["arm"] == "control" or r.get("injected") else " !"
         out.append(
             f"  {r['sid']:<9}{r['arm']:<9}{r.get('prompts') or 0:>8}{_fmt(r['out']):>9}"
-            f"{_fmt(r['rd']):>10}{_fmt(r['cre']):>10}{r.get('compactions') or 0:>6}{cost:>9}{flag}"
+            f"{_fmt(r['rd']):>10}{_fmt(r['cre']):>10}{_fmt(r.get('ctx') or 0):>9}"
+            f"{r.get('compactions') or 0:>6}{cost:>9}{flag}"
         )
+    out.append(
+        f"\n  cache rd sums reads over every call; context is the live window now."
+        f"\n  Treated sessions compact on resume once context reaches {_fmt(COMPACT_AT)}."
+    )
     if any(r["arm"] == "treated" and not r.get("injected") for r in rows):
         out.append("\n  ! treated session where the directive never reached the model")
 
