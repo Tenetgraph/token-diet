@@ -461,6 +461,19 @@ def test_scan_records_live_context(tmp_path):
     assert td.scan()[0][0]["ctx"] == 1000
 
 
+def test_report_hides_sessions_with_few_prompts():
+    install()
+    out = td.render([row("treated", prompts=3), row("treated"), row("control")])
+    assert "1 session(s) hidden" in out
+    assert "2 session(s)" in out.splitlines()[0]
+
+
+def test_report_with_only_small_sessions_says_so():
+    install()
+    out = td.render([row("treated", prompts=1)])
+    assert "no sessions measured yet" in out and "hidden" in out
+
+
 def test_report_compares_arms_once_both_exist():
     install()
     out = td.render([row("treated", out=800), row("control", out=1000)])

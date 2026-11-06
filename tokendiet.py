@@ -34,6 +34,10 @@ def _env_int(name, default):
 
 #: Context size at or above which a resumed treated session is compacted.
 COMPACT_AT = _env_int("TOKEN_DIET_COMPACT_AT", 200_000)
+#: Sessions with fewer prompts are left out of the table and the arm means. Every
+#: Conductor restart leaves one-prompt sessions sitting at the ~69k base context,
+#: which say nothing about either arm and drag both averages toward empty.
+MIN_PROMPTS = _env_int("TOKEN_DIET_MIN_PROMPTS", 6)
 #: Only these SessionStart sources may trigger a compaction. "compact" must never
 #: appear here: SessionStart re-fires with that source after compacting, so
 #: injecting there would compact forever.
@@ -437,6 +441,10 @@ def render(rows, skipped=0):
     if installed_at() is None:
         return "Token Diet — not started yet. Open a new Claude Code session to begin."
     tail = f"\n\n{skipped} session(s) are not in the experiment (never assigned an arm)." if skipped else ""
+    small = [r for r in rows if (r.get("prompts") or 0) < MIN_PROMPTS]
+    rows = [r for r in rows if (r.get("prompts") or 0) >= MIN_PROMPTS]
+    if small:
+        tail = f"\n\n{len(small)} session(s) hidden: fewer than {MIN_PROMPTS} prompts since assignment." + tail
     if not rows:
         return "Token Diet — no sessions measured yet. Open a new Claude Code session." + tail
 
