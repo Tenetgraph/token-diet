@@ -301,6 +301,26 @@ def test_parse_returns_none_for_an_empty_session(tmp_path):
     assert td.parse(transcript(tmp_path / "t.jsonl", [{"type": "user"}]), "abc") is None
 
 
+def test_cost_is_measured_from_the_assignment_baseline(tmp_path):
+    # cost-state is cumulative, so a session assigned mid-life would otherwise
+    # report its entire lifetime spend against a single prompt.
+    install()
+    f = session_file(
+        tmp_path,
+        "sess",
+        [
+            assistant(10, sid="sess", mid="old"),
+            {"type": "cost-state", "totalCostUSD": 100.0, "hasUnknownModelCost": False},
+        ],
+    )
+    td.assign_arm("sess")
+    with open(f, "a", encoding="utf-8") as fh:
+        fh.write("\n" + json.dumps(assistant(5, sid="sess", mid="new")))
+        fh.write("\n" + json.dumps({"type": "cost-state", "totalCostUSD": 100.25, "hasUnknownModelCost": False}))
+    found, _ = td.scan()
+    assert found[0]["cost_usd"] == pytest.approx(0.25)  # not 100.25
+
+
 def test_parse_drops_cost_when_model_cost_unknown(tmp_path):
     p = transcript(
         tmp_path / "t.jsonl",

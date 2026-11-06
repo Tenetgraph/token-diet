@@ -72,7 +72,11 @@ def assignments():
         except ValueError:
             continue
         if rec.get("sid") and rec.get("arm"):
-            out[rec["sid"]] = {"arm": rec["arm"], "offset": rec.get("offset") or 0}
+            out[rec["sid"]] = {
+                "arm": rec["arm"],
+                "offset": rec.get("offset") or 0,
+                "cost": rec.get("cost"),
+            }
     return out
 
 
@@ -109,8 +113,9 @@ def assign_arm(session_id):
     # the report count only what accrues from this point on.
     path = transcript_for(session_id)
     offset = os.path.getsize(path) if path else 0
+    baseline = cost_at(path, offset) if path else None
     with open(state_dir() / "arms.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"sid": key, "arm": chosen, "offset": offset}) + "\n")
+        fh.write(json.dumps({"sid": key, "arm": chosen, "offset": offset, "cost": baseline}) + "\n")
     return chosen
 
 
@@ -128,6 +133,12 @@ def offset_of(session_id):
     """Where in the transcript this session's measurement starts."""
     got = assignments().get(sid_hash(session_id))
     return got["offset"] if got else 0
+
+
+def cost_baseline(session_id):
+    """Cumulative cost already spent when this session was assigned."""
+    got = assignments().get(sid_hash(session_id))
+    return (got or {}).get("cost")
 
 
 def state_dir():
@@ -208,6 +219,31 @@ def context_size(transcript_path, window=3_000_000):
         + (usage.get("cache_creation_input_tokens") or 0)
         + (usage.get("cache_read_input_tokens") or 0)
     )
+
+
+def cost_at(transcript_path, upto=None, window=3_000_000):
+    """Cumulative session cost recorded at or before byte ``upto``.
+
+    cost-state carries a running total rather than a per-turn charge, so a cost
+    since assignment is the difference between two of them. Reads a window
+    ending at ``upto`` so a 60MB transcript costs nothing to check.
+    """
+    try:
+        end = os.path.getsize(transcript_path) if upto is None else upto
+        with open(transcript_path, "rb") as fh:
+            fh.seek(max(0, end - window))
+            chunk = fh.read(min(window, end)).decode("utf-8", "replace")
+    except OSError:
+        return None
+    found = None
+    for line in chunk.splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("type") == "cost-state" and not rec.get("hasUnknownModelCost"):
+            found = rec.get("totalCostUSD")
+    return found
 
 
 def log_session_start(event, context, compacted):
@@ -330,6 +366,10 @@ def scan():
             continue
         try:
             rec = parse(path, path.stem, offset_of(path.stem))
+            if rec:
+                # cost-state is cumulative, so subtract what was already spent.
+                base = cost_baseline(path.stem)
+                rec["cost_usd"] = None if rec["cost_usd"] is None or base is None else rec["cost_usd"] - base
         except OSError:
             continue
         fresh[key] = {"stamp": stamp, "rec": rec, "skipped": 0}
