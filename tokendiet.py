@@ -33,7 +33,7 @@ def _env_int(name, default):
 
 
 #: Context size at or above which a resumed treated session is compacted.
-COMPACT_AT = _env_int("TOKEN_DIET_COMPACT_AT", 400_000)
+COMPACT_AT = _env_int("TOKEN_DIET_COMPACT_AT", 200_000)
 #: Only these SessionStart sources may trigger a compaction. "compact" must never
 #: appear here: SessionStart re-fires with that source after compacting, so
 #: injecting there would compact forever.
