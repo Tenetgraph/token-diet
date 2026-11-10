@@ -549,7 +549,8 @@ def test_window_usage_counts_only_calls_inside_the_window(tmp_path):
         }
 
     transcript(tmp_path / "projects" / "p" / "s.jsonl", [rec(old, "a", 999), rec(new, "b", 1_000_000)])
-    ((agg, unpriced),) = td.window_usage().values()
+    ((agg, unpriced, models),) = td.window_usage().values()
+    assert models["claude-opus-5"] == 1
     assert agg["out"] == 1_000_000 and agg["usd"] == pytest.approx(25) and not unpriced
 
 
@@ -560,3 +561,58 @@ def test_tail_records_reads_back_past_the_cutoff(tmp_path):
     p = transcript(tmp_path / "t.jsonl", lines)
     cutoff = datetime.now(timezone.utc) - timedelta(hours=5)
     assert len(td.tail_records(p, cutoff, step=60)) >= 2  # grew until it saw a pre-cutoff record
+
+
+# --- model warning ---
+
+
+def test_cheaper_model_flags_older_opus():
+    assert td.cheaper_model("claude-opus-5") == "claude-opus-5-5"
+    assert td.cheaper_model("claude-opus-4-7[1m]") == "claude-opus-5-5"
+
+
+def test_cheaper_model_leaves_current_and_other_tiers_alone():
+    assert td.cheaper_model("claude-opus-5-5[1m]") is None
+    assert td.cheaper_model("claude-sonnet-5-5") is None
+
+
+# --- compact nudge ---
+
+
+def nudge_hook(monkeypatch, capsys, sid, ctx):
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: ctx)
+    return run_hook(
+        monkeypatch,
+        capsys,
+        {"hook_event_name": "UserPromptSubmit", "session_id": sid, "prompt": "x", "transcript_path": "x"},
+    )
+
+
+def test_nudge_reaches_a_control_session(monkeypatch, capsys):
+    sid = pick("control")
+    out = json.loads(nudge_hook(monkeypatch, capsys, sid, td.NUDGE_AT + 1))
+    assert "/compact" in out["hookSpecificOutput"]["additionalContext"]
+    assert "/compact" in out["systemMessage"]
+
+
+def test_treated_session_gets_directive_and_nudge_together(monkeypatch, capsys):
+    sid = pick("treated")
+    ctx = json.loads(nudge_hook(monkeypatch, capsys, sid, td.NUDGE_AT + 1))["hookSpecificOutput"]["additionalContext"]
+    assert ctx.startswith(td.INJECTED_MARKER) and "/compact" in ctx
+
+
+def test_no_nudge_below_the_threshold(monkeypatch, capsys):
+    assert nudge_hook(monkeypatch, capsys, pick("control"), td.NUDGE_AT - 1) == ""
+
+
+def test_nudge_repeats_only_after_further_growth(monkeypatch, capsys):
+    sid = pick("control")
+    assert nudge_hook(monkeypatch, capsys, sid, 250_000)
+    assert nudge_hook(monkeypatch, capsys, sid, 300_000) == ""  # grew 50k, under the step
+    assert nudge_hook(monkeypatch, capsys, sid, 360_000)  # grew 110k
+
+
+def test_nudge_rearms_after_a_compaction(monkeypatch, capsys):
+    sid = pick("control")
+    assert nudge_hook(monkeypatch, capsys, sid, 700_000)
+    assert nudge_hook(monkeypatch, capsys, sid, 210_000)  # dropped after compacting, regrew past 200k
