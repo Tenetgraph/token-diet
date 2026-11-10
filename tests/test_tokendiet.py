@@ -11,6 +11,7 @@ import tokendiet as td
 @pytest.fixture(autouse=True)
 def isolate(tmp_path, monkeypatch):
     monkeypatch.setenv("TOKEN_DIET_DIR", str(tmp_path / "store"))
+    monkeypatch.setenv("TOKEN_DIET_NO_PLAN", "1")
     monkeypatch.setattr(td, "PROJECTS", tmp_path / "projects")
     (tmp_path / "projects").mkdir()
 
@@ -223,6 +224,13 @@ def test_hook_never_raises_or_prints_on_bad_input(monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
     td.cmd_hook()
     assert capsys.readouterr().out == ""
+
+
+def test_hook_ignores_plan_usage_probe_sessions(monkeypatch, capsys):
+    monkeypatch.setenv("TOKEN_DIET_PROBE", "1")
+    out = run_hook(monkeypatch, capsys, {"hook_event_name": "SessionStart", "session_id": "probe", "source": "startup"})
+    assert out == ""
+    assert td.arm_of("probe") is None
 
 
 # --- parsing ---

@@ -21,6 +21,8 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+import planusage
+
 HOME = Path(__file__).resolve().parent
 PROJECTS = Path.home() / ".claude" / "projects"
 
@@ -394,7 +396,7 @@ def cmd_hook():
         event = json.load(sys.stdin)
         session_id = event.get("session_id") or ""
         name = event.get("hook_event_name")
-        if not session_id:
+        if not session_id or os.environ.get(planusage.PROBE_ENV):
             return
         if name == "SessionStart":
             ensure_installed_at()
@@ -593,6 +595,8 @@ def current_session():
 def cmd_status():
     per = window_usage()
     lines = ["Token Diet status (last 5 hours)"]
+    if os.environ.get("TOKEN_DIET_NO_PLAN") != "1":
+        lines.append(planusage.describe(planusage.cached(state_dir() / "plan_usage.json")))
     path = current_session()
     if path:
         ctx = context_size(str(path)) or 0
@@ -609,7 +613,7 @@ def cmd_status():
         f"  all sessions   {len(per)} active   output {_fmt(tot['out'])}   cache rd {_fmt(tot['rd'])}"
         f"   cache cr {_fmt(tot['cre'])}   ${tot['usd']:.2f}{partial}"
     )
-    lines.append("  API-equivalent cost at published rates. Plan limits are not visible here.")
+    lines.append("  Cost is API-equivalent at published rates.")
     print("\n".join(lines))
 
 

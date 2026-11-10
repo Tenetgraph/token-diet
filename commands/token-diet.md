@@ -11,8 +11,9 @@ If `$ARGUMENTS` is empty, run:
 python3 "${CLAUDE_PLUGIN_ROOT}/tokendiet.py" report
 ```
 
-If `$ARGUMENTS` is `status`, run this instead. It shows this session's live context
-and the last five hours of usage across all sessions:
+If `$ARGUMENTS` is `status`, run this instead. It shows plan usage (5-hour and 7-day
+percent), this session's live context, and the last five hours of usage across all sessions.
+Plan usage comes from a short background `claude` session and is cached for five minutes:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/tokendiet.py" status
