@@ -1,123 +1,120 @@
 # Token Diet
 
-A Claude Code plugin that nudges Claude to be concise — and then honestly tells you
-whether that actually cut your token spend.
+A Claude Code plugin that cuts token spend and measures whether the cut was real. It is intentionally very simple and requires you to configure nothing. The default mode, "experiment", runs an experiment where only some sessions get the token-saving commands. This allows you to see token savings after you run somewhere between 8 and 10 sessions. Once you are convinced, change the mode to "always" to apply the token-savings to all future sessions.
 
-Most "make your agent cheaper" advice has no feedback loop: you add a prompt, you feel
-thriftier, you never find out. Token Diet runs a real experiment on your own machine.
-
-## How it works
-
-Randomization happens **per turn**, not per session. Each prompt is coin-flipped from
-its own text:
-
-- **Treated turns (~50%)** get a short conciseness directive injected before Claude answers.
-- **Untreated turns** get nothing.
-
-Every session therefore contains both arms, and turns are compared within the session
-they came from. That matters: the biggest source of noise in this kind of measurement
-is that one task simply isn't like another. Comparing turns inside a single session
-removes task, project, and model differences for free.
-
-Because the turn is the unit of randomization, **one session is a valid experiment**.
-A session-level design would have to average out the variance between different tasks,
-which takes dozens of sessions; this doesn't.
-
-Measurement reads Claude Code's own transcripts **live**, so a session counts as soon
-as it has enough turns and keeps counting as it grows. It never waits for you to close
-anything — which matters, because measuring only at session close would quietly
-exclude your longest-running sessions, and those are the expensive ones.
+- Treated sessions get a short conciseness directive on every prompt, and are compacted
+  when resumed with a large context.
+- Control sessions get neither.
+- `/token-diet` compares the two arms on your own sessions.
 
 ## Install
 
-Requires `python3` (preinstalled on macOS and most Linux). No other dependencies.
+Requires `python3` on the `PATH` that Claude Code runs hooks with. macOS and most Linux
+distributions include it. There are no other dependencies.
+
+Run these inside Claude Code:
 
 ```
 /plugin marketplace add Tenetgraph/token-diet
 /plugin install token-diet@token-diet
 ```
 
-Then run `/token-diet` any time to see the report.
+Then start a new session. The hooks load at session start, so sessions that are
+already open stay unchanged.
 
-## What the report says
+The plugin installs into `~/.claude`, so installing it once enables it in every
+environment on the machine that reads that directory (see below).
 
-Nothing, at first. The report shows no number until there are **10 turns in each arm** —
-roughly 20 turns of real work, which a single substantial session will reach. Below
-that it shows a progress bar.
+To install from a local clone instead:
 
-Past the gate it reports one metric with a 95% interval: **median output tokens per
-assistant turn**, treated versus untreated.
+```
+/plugin marketplace add /path/to/token-diet
+/plugin install token-diet@token-diet
+```
 
-Once three or more sessions have accumulated, it also shows the **spread of per-session
-effects**, so you can see whether the result holds across different kinds of work or is
-being driven by one session. Until then it says plainly that one session doesn't
-generalise.
+## Where it works
 
-If the result is null, it says so. If the directive made responses **longer** on your
-sessions, it says that too, and tells you how to turn it off. That branch is tested.
+The plugin needs Claude Code's hooks and plugin commands. It works anywhere Claude Code
+itself runs on the local machine and reads `~/.claude`.
 
-## Read the number as a lower bound
+| Environment | Works | Notes |
+|---|---|---|
+| Claude Code CLI in any terminal | Yes | Includes macOS Terminal, iTerm2, Warp, Ghostty, tmux and Linux terminals |
+| Terminal inside an IDE | Yes | Running `claude` in the integrated terminal of VS Code, Cursor, Windsurf, JetBrains IDEs, Zed or any other editor |
+| Claude Code extension for VS Code | Yes | Shares the plugins installed by the CLI |
+| Cursor | Yes | Through the Claude Code extension for VS Code, or the CLI in its terminal |
+| Conductor | Yes | Each workspace runs Claude Code, so every workspace session is in the experiment |
+| Claude Code on the web (claude.ai/code) | No | Sessions run on a remote machine without the local `~/.claude` |
+| Claude Desktop chat app | No | It has no hooks. [`desktop/`](desktop/README.md) has a paste-in version of the directive |
 
-An injected directive stays in the context window. A turn treated at prompt 5 is still
-visible at prompt 6, so later untreated turns have *also* seen it. This contamination
-can only shrink the measured gap, never inflate it — so the true effect is at least as
-large as what's reported. The report says this too.
+- A GUI app launched from the Dock may run hooks with a shorter `PATH` than a terminal.
+  If `python3` resolves only in the terminal, start the app from the terminal, or link
+  `python3` into `/usr/bin` or `/usr/local/bin`.
+- Sessions from every environment land in the same experiment, because every
+  environment writes its transcripts to `~/.claude/projects`.
 
-This is the main cost of the per-turn design, and it's a deliberate trade: a
-conservative estimate you can get in a day beats an unbiased one that needs two months.
+## Commands
 
-## What this design cannot measure
+| Command | What it does |
+|---|---|
+| `/token-diet:token-diet` | Shows the report: one row per session with its arm, prompts, output tokens, cache reads, cache writes, live context, compactions and cost, then the per-prompt difference between treated and control |
+| `/token-diet:status` | Shows plan usage, this session's live context, arm and spend, and every session's spend in the last five hours. Flags calls that ran an older, more expensive Opus model |
+| `/token-diet:mode` | Shows the current mode |
+| `/token-diet:mode always` | Treats every session and adds no new sessions to the experiment |
+| `/token-diet:mode off` | Turns the plugin off: no directive, no compaction and no nudge. The report and status still work |
+| `/token-diet:mode experiment` | Resumes the treated-versus-control split. This is the default |
 
-Being explicit, since these were real losses:
+### Turning it off
 
-- **Cost split by arm.** Claude Code reports cost per *session*, not per turn. When both
-  arms share a session, dollars can't be attributed to either. The report shows total
-  API-equivalent spend as context, never as an effect.
-- **Turns per session.** A session-level design can detect "conciseness backfired by
-  causing extra round-trips." A within-session design cannot, because both arms live in
-  the same conversation.
+`/token-diet:mode off` pauses the plugin without uninstalling it.
 
-## Compact nudge and model warning
+- No new prompt gets the directive.
+- No resumed session is compacted, and no session gets the `/compact` nudge.
+- No new session joins the experiment. Sessions keep the arms they already have.
+- `/token-diet` and `/token-diet:status` still work, and the report says the mode is off.
+- `/token-diet:mode experiment` turns it back on.
 
-- Any session whose live context passes 400K tokens is told, once, to suggest `/compact`,
-  and again after every further 100K. This applies to both arms. Override with
-  `TOKEN_DIET_NUDGE_AT` and `TOKEN_DIET_NUDGE_STEP`.
-- `/token-diet:status` flags calls in the last five hours that ran Opus 5 or 4.x.
-  Opus 5.5 reads cache at $0.20/Mtok against $0.50, so switching roughly halves cost.
+### The report
+
+- A session joins the experiment on its first prompt after install, and only what it
+  spends from that point counts.
+- 75% of new sessions are treated and 25% are control. Assignment balances toward that
+  share rather than flipping a coin, because only a handful of sessions are long-lived.
+- Sessions with fewer than 6 prompts are hidden, because they say little about either
+  arm.
+- With few sessions, the differences are mostly noise. The report says so.
+- Cost is the API-equivalent figure at published rates. On a Pro or Max plan it is a
+  yardstick, not a bill.
+
+### Status
+
+- Plan usage comes from a short interactive `claude` session that sends one tiny
+  prompt. The result is cached for five minutes. Set `TOKEN_DIET_NO_PLAN=1` to skip it.
+- The status view needs the `claude` CLI on `PATH` to show plan usage.
+
+### Automatic behaviour
+
+These run from the hooks, with no command.
+
+| Behaviour | Applies to | Setting |
+|---|---|---|
+| Conciseness directive on every prompt | Treated sessions | Text in `prompts/directive.md` |
+| `/compact` on resume or fork once context reaches 200K | Treated sessions | `TOKEN_DIET_COMPACT_AT` |
+| One-line nudge to run `/compact` at 400K context, then every further 100K | All sessions | `TOKEN_DIET_NUDGE_AT`, `TOKEN_DIET_NUDGE_STEP` |
 
 ## Privacy
 
-Local only. There is no network code in this plugin.
+Local only. The plugin sends nothing off the machine.
 
-- State lives in `~/.claude/token-diet/`: an install timestamp and a parse cache.
-- Session ids and transcript paths are SHA-256 hashed before storage. No prompts, file
-  contents, file paths, or project names are ever recorded — only counts.
-- `rm -rf ~/.claude/token-diet` resets the experiment.
-
-## Limitations
-
-- Only sessions started after install count. Earlier sessions were never randomized, so
-  including them would turn this into a confounded before/after comparison. A session
-  whose age can't be established is excluded too.
-- Only your dominant model is compared, since token economics differ per model.
-- "API-equivalent cost" is Anthropic's per-token figure. On Pro/Max subscriptions there
-  is no marginal per-token charge, so treat it as a yardstick, not a bill.
-- Short sessions contribute turns but won't reach the gate alone; turns accumulate
-  across sessions until 10 per arm exist.
-- The interval reflects variation between turns. With only one session it says nothing
-  about how the effect varies across different kinds of work — the per-session spread
-  covers that once enough sessions exist.
-- Results describe your sessions on your machine. They don't generalise to your team.
-
-## Claude Desktop
-
-Desktop has no hook system and exposes no token counts, so neither the injection nor
-the measurement can be automated there. [`desktop/`](desktop/README.md) has a paste-in
-version of the directive and an explanation of why that's the best available option.
+- State lives in `~/.claude/token-diet/`.
+- Session ids are SHA-256 hashed before storage. No prompts, file contents, file paths
+  or project names are recorded, only counts.
 
 ## Uninstall
 
-Disable or remove from the `/plugin` menu. To delete collected data:
+To pause it without uninstalling, run `/token-diet:mode off`. To remove it, disable or
+remove the plugin from the `/plugin` menu. To delete its data and reset the
+experiment:
 
 ```
 rm -rf ~/.claude/token-diet
