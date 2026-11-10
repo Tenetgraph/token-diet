@@ -65,8 +65,15 @@ def test_cached_does_not_store_a_failed_fetch(tmp_path):
 
 def test_describe_shows_both_windows_and_the_reset_time():
     line = pu.describe(LIMITS)
-    assert "5h 62% (resets " in line
-    assert "7d 33%" in line
+    assert "5h ██████░░░░ 62% (resets " in line
+    assert "7d ███░░░░░░░ 33%" in line
+
+
+def test_bar_fills_in_proportion_and_clamps():
+    assert pu._bar(0) == "░" * 10
+    assert pu._bar(100) == "█" * 10
+    assert pu._bar(150) == "█" * 10
+    assert pu._bar(-5) == "░" * 10
 
 
 def test_describe_reports_unavailable_limits():

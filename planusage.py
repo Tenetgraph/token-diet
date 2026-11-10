@@ -21,6 +21,7 @@ TIMEOUT_S = 60
 SETTLE_S = 2
 CACHE_TTL_S = 300
 PROBE_ENV = "TOKEN_DIET_PROBE"
+BAR_WIDTH = 10
 
 
 def fetch(claude="claude", timeout=TIMEOUT_S):
@@ -99,13 +100,18 @@ def cached(path, fetcher=fetch, ttl=CACHE_TTL_S):
     return limits
 
 
+def _bar(pct, width=BAR_WIDTH):
+    filled = round(min(max(pct, 0), 100) / 100 * width)
+    return "█" * filled + "░" * (width - filled)
+
+
 def _window(name, w):
     pct = w.get("used_percentage")
     if pct is None:
         return None
     reset = w.get("resets_at")
     when = f" (resets {datetime.fromtimestamp(reset).strftime('%a %H:%M')})" if reset else ""
-    return f"{name} {pct:.0f}%{when}"
+    return f"{name} {_bar(pct)} {pct:.0f}%{when}"
 
 
 def describe(limits):
