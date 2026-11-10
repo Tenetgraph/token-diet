@@ -502,3 +502,53 @@ def test_report_warns_that_few_sessions_are_noisy():
 def test_report_mentions_excluded_pre_install_sessions():
     install()
     assert "not in the experiment" in td.render([], skipped=3)
+
+
+# --- status ---
+
+
+def test_price_of_uses_published_rates():
+    usage = {
+        "input_tokens": 1_000_000,
+        "cache_read_input_tokens": 1_000_000,
+        "output_tokens": 1_000_000,
+        "cache_creation_input_tokens": 2_000_000,
+        "cache_creation": {"ephemeral_1h_input_tokens": 1_000_000},
+    }
+    # opus-5: 5 input + 0.50 read + 25 output + 6.25 (5m) + 10 (1h)
+    assert td.price_of("claude-opus-5", usage) == pytest.approx(46.75)
+
+
+def test_price_of_ignores_the_1m_suffix_and_prefers_the_longest_match():
+    usage = {"output_tokens": 1_000_000}
+    assert td.price_of("claude-opus-5-5[1m]", usage) == pytest.approx(20)  # 5.5, not 5
+    assert td.price_of("claude-opus-5[1m]", usage) == pytest.approx(25)
+
+
+def test_price_of_returns_none_for_an_unknown_model():
+    assert td.price_of("claude-mystery-9", {"output_tokens": 10}) is None
+
+
+def test_window_usage_counts_only_calls_inside_the_window(tmp_path):
+    old = (datetime.now(timezone.utc) - timedelta(hours=8)).isoformat().replace("+00:00", "Z")
+    new = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def rec(t, mid, out):
+        return {
+            "type": "assistant",
+            "timestamp": t,
+            "message": {"id": mid, "model": "claude-opus-5", "usage": {"output_tokens": out}},
+        }
+
+    transcript(tmp_path / "projects" / "p" / "s.jsonl", [rec(old, "a", 999), rec(new, "b", 1_000_000)])
+    ((agg, unpriced),) = td.window_usage().values()
+    assert agg["out"] == 1_000_000 and agg["usd"] == pytest.approx(25) and not unpriced
+
+
+def test_tail_records_reads_back_past_the_cutoff(tmp_path):
+    lines = [
+        {"type": "x", "timestamp": (datetime.now(timezone.utc) - timedelta(hours=h)).isoformat()} for h in (9, 6, 1)
+    ]
+    p = transcript(tmp_path / "t.jsonl", lines)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=5)
+    assert len(td.tail_records(p, cutoff, step=60)) >= 2  # grew until it saw a pre-cutoff record

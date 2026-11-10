@@ -485,9 +485,140 @@ def render(rows, skipped=0):
     return "\n".join(out) + tail
 
 
+def tail_records(path, since, step=4_000_000):
+    """Records from the end of a transcript back to just before ``since``.
+
+    Reads a growing tail rather than the whole file: transcripts reach hundreds
+    of megabytes and the window of interest is usually the last few.
+    """
+    size = os.path.getsize(path)
+    n = step
+    while True:
+        start = max(0, size - n)
+        with open(path, "rb") as fh:
+            fh.seek(start)
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+        if start:
+            lines = lines[1:]  # first line is a fragment
+        recs = []
+        for line in lines:
+            try:
+                recs.append(json.loads(line))
+            except ValueError:
+                continue
+        first = next((t for t in (ts(r.get("timestamp")) for r in recs) if t), None)
+        if start == 0 or (first and first < since):
+            return recs
+        n *= 2
+
+
+#: USD per million tokens: input, 5-minute cache write, 1-hour cache write,
+#: cache read, output. From platform.claude.com/docs/en/about-claude/pricing,
+#: Nov 2026. Matched by prefix, longest first; a "[1m]" suffix is ignored because
+#: these models include the 1M window at standard pricing.
+PRICES = {
+    "claude-opus-5-5": (4, 5, 8, 0.20, 20),
+    "claude-opus-5": (5, 6.25, 10, 0.50, 25),
+    "claude-opus-4": (5, 6.25, 10, 0.50, 25),
+    "claude-sonnet-5-5": (2, 2.5, 4, 0.10, 10),
+    "claude-sonnet-5": (2, 2.5, 4, 0.20, 10),
+}
+
+
+def price_of(model, usage):
+    """Dollar cost of one call, or None when the model is not in PRICES."""
+    name = (model or "").split("[")[0]
+    rate = next((PRICES[k] for k in sorted(PRICES, key=len, reverse=True) if name.startswith(k)), None)
+    if rate is None:
+        return None
+    u = usage.get
+    split = u("cache_creation") or {}
+    w1h = split.get("ephemeral_1h_input_tokens") or 0
+    w5m = (u("cache_creation_input_tokens") or 0) - w1h
+    tokens = (u("input_tokens") or 0, w5m, w1h, u("cache_read_input_tokens") or 0, u("output_tokens") or 0)
+    return sum(n * r for n, r in zip(tokens, rate)) / 1e6
+
+
+def window_usage(hours=5):
+    """Tokens and priced cost per main session over the last ``hours``.
+
+    Priced from each call's usage rather than from cost-state, which is a sparse
+    checkpoint: a long session can go hours without writing one, so a window
+    delta read from it comes out near zero.
+    """
+    cutoff = datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() - hours * 3600, timezone.utc)
+    per = {}
+    for path in PROJECTS.glob("*/*.jsonl"):
+        try:
+            if path.stat().st_mtime < cutoff.timestamp():
+                continue
+            recs = tail_records(path, cutoff)
+        except OSError:
+            continue
+        agg = Counter()
+        seen, unpriced = set(), False
+        for rec in recs:
+            if rec.get("type") != "assistant" or rec.get("isSidechain"):
+                continue
+            t = ts(rec.get("timestamp"))
+            if not t or t < cutoff:
+                continue
+            msg = rec.get("message") or {}
+            mid = msg.get("id")
+            if mid in seen:
+                continue
+            if mid:
+                seen.add(mid)
+            usage = msg.get("usage") or {}
+            agg["out"] += usage.get("output_tokens") or 0
+            agg["rd"] += usage.get("cache_read_input_tokens") or 0
+            agg["cre"] += usage.get("cache_creation_input_tokens") or 0
+            dollars = price_of(msg.get("model"), usage)
+            if dollars is None:
+                unpriced = True
+            else:
+                agg["usd"] += dollars
+        if agg:
+            per[path] = (agg, unpriced)
+    return per
+
+
+def current_session():
+    """The transcript being written in this working directory right now."""
+    key = "-" + os.getcwd().replace("/", "-").lstrip("-")
+    found = sorted(PROJECTS.glob(f"{key}/*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return found[0] if found else None
+
+
+def cmd_status():
+    per = window_usage()
+    lines = ["Token Diet status (last 5 hours)"]
+    path = current_session()
+    if path:
+        ctx = context_size(str(path)) or 0
+        arm = arm_of(path.stem) or "unassigned"
+        mine = per.get(path, (Counter(), False))[0]
+        lines.append(f"  this session   context {_fmt(ctx)}   arm {arm}   ${mine['usd']:.2f} in window")
+        if arm == "treated":
+            lines.append(f"                 compacts on resume at {_fmt(COMPACT_AT)}")
+    tot = Counter()
+    for agg, _ in per.values():
+        tot.update(agg)
+    partial = " (some models unpriced)" if any(u for _, u in per.values()) else ""
+    lines.append(
+        f"  all sessions   {len(per)} active   output {_fmt(tot['out'])}   cache rd {_fmt(tot['rd'])}"
+        f"   cache cr {_fmt(tot['cre'])}   ${tot['usd']:.2f}{partial}"
+    )
+    lines.append("  API-equivalent cost at published rates. Plan limits are not visible here.")
+    print("\n".join(lines))
+
+
 def main():
-    if (sys.argv[1] if len(sys.argv) > 1 else "report") == "hook":
+    which = sys.argv[1] if len(sys.argv) > 1 else "report"
+    if which == "hook":
         cmd_hook()
+    elif which == "status":
+        cmd_status()
     else:
         cmd_report()
 
