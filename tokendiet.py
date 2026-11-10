@@ -34,6 +34,8 @@ def _env_int(name, default):
 
 #: Context size at or above which a resumed treated session is compacted.
 COMPACT_AT = _env_int("TOKEN_DIET_COMPACT_AT", 200_000)
+#: Fraction of new sessions assigned to the treated arm.
+TREATED_SHARE = 0.75
 #: Sessions with fewer prompts are left out of the table and the arm means. Every
 #: Conductor restart leaves one-prompt sessions sitting at the ~69k base context,
 #: which say nothing about either arm and drag both averages toward empty.
@@ -106,12 +108,9 @@ def assign_arm(session_id):
     if key in known:
         return known[key]["arm"]
     counts = Counter(v["arm"] for v in known.values())
-    if counts["treated"] == counts["control"]:
-        # Tie broken by the id, so assignment stays arbitrary rather than
-        # tracking the order sessions happen to start in.
-        chosen = "treated" if int(key, 16) % 2 else "control"
-    else:
-        chosen = "treated" if counts["treated"] < counts["control"] else "control"
+    # Keep the treated share at TREATED_SHARE: treat the next session unless
+    # doing so would push the treated fraction past the target.
+    chosen = "treated" if counts["treated"] < TREATED_SHARE * (sum(counts.values()) + 1) else "control"
     # A session may be weeks old by the time it is assigned, so everything it
     # already spent must be excluded. Recording the transcript size here lets
     # the report count only what accrues from this point on.

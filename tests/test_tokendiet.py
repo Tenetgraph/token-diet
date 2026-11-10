@@ -94,14 +94,16 @@ def test_assignment_balances_exactly():
     # A coin flip gave all three resumable sessions to control, so compaction
     # could never fire. Exact balance is the point of this.
     arms = [td.assign_arm(f"session-{i}") for i in range(40)]
-    assert arms.count("treated") == arms.count("control") == 20
+    assert arms.count("treated") == int(40 * td.TREATED_SHARE)
 
 
-def test_assignment_never_streaks():
-    lead = 0
-    for a in (td.assign_arm(f"x{i}") for i in range(10)):
-        lead += 1 if a == "treated" else -1
-        assert abs(lead) <= 1
+def test_assignment_tracks_the_target_share_at_every_step():
+    # Never drifts more than one session from the target, so a short run still
+    # has both arms represented.
+    treated = 0
+    for n in range(1, 21):
+        treated += td.assign_arm(f"x{n}") == "treated"
+        assert abs(treated - td.TREATED_SHARE * n) <= 1
 
 
 def test_arm_of_never_creates_an_assignment():
@@ -214,7 +216,7 @@ def test_phantom_sessions_do_not_consume_the_balance(monkeypatch, capsys):
             },
         )
     arms = [td.assign_arm(f"real{i}") for i in range(4)]
-    assert arms.count("treated") == arms.count("control") == 2
+    assert arms.count("treated") == int(4 * td.TREATED_SHARE)  # phantoms took no slots
 
 
 def test_hook_never_raises_or_prints_on_bad_input(monkeypatch, capsys):
