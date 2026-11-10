@@ -607,12 +607,12 @@ def test_no_nudge_below_the_threshold(monkeypatch, capsys):
 
 def test_nudge_repeats_only_after_further_growth(monkeypatch, capsys):
     sid = pick("control")
-    assert nudge_hook(monkeypatch, capsys, sid, 250_000)
-    assert nudge_hook(monkeypatch, capsys, sid, 300_000) == ""  # grew 50k, under the step
-    assert nudge_hook(monkeypatch, capsys, sid, 360_000)  # grew 110k
+    assert nudge_hook(monkeypatch, capsys, sid, 450_000)
+    assert nudge_hook(monkeypatch, capsys, sid, 500_000) == ""  # grew 50k, under the step
+    assert nudge_hook(monkeypatch, capsys, sid, 560_000)  # grew 110k
 
 
 def test_nudge_rearms_after_a_compaction(monkeypatch, capsys):
     sid = pick("control")
     assert nudge_hook(monkeypatch, capsys, sid, 700_000)
-    assert nudge_hook(monkeypatch, capsys, sid, 210_000)  # dropped after compacting, regrew past 200k
+    assert nudge_hook(monkeypatch, capsys, sid, 410_000)  # dropped after compacting, regrew past 400k

@@ -570,7 +570,7 @@ def cheaper_model(model):
 #: Live context at which any session, in either arm, is told to run /compact,
 #: and how much further it must grow before being told again. Every call
 #: re-reads the whole window, so a large context taxes each one.
-NUDGE_AT = _env_int("TOKEN_DIET_NUDGE_AT", 200_000)
+NUDGE_AT = _env_int("TOKEN_DIET_NUDGE_AT", 400_000)
 NUDGE_STEP = _env_int("TOKEN_DIET_NUDGE_STEP", 100_000)
 
 

@@ -79,7 +79,7 @@ Being explicit, since these were real losses:
 
 ## Compact nudge and model warning
 
-- Any session whose live context passes 200K tokens is told, once, to suggest `/compact`,
+- Any session whose live context passes 400K tokens is told, once, to suggest `/compact`,
   and again after every further 100K. This applies to both arms. Override with
   `TOKEN_DIET_NUDGE_AT` and `TOKEN_DIET_NUDGE_STEP`.
 - `/token-diet status` flags calls in the last five hours that ran Opus 5 or 4.x.
