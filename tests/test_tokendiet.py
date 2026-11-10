@@ -616,3 +616,93 @@ def test_nudge_rearms_after_a_compaction(monkeypatch, capsys):
     sid = pick("control")
     assert nudge_hook(monkeypatch, capsys, sid, 700_000)
     assert nudge_hook(monkeypatch, capsys, sid, 410_000)  # dropped after compacting, regrew past 400k
+
+
+# --- mode ---
+
+
+def test_mode_defaults_to_experiment():
+    assert td.mode() == "experiment"
+
+
+def test_set_mode_persists_and_rejects_unknown_values():
+    td.set_mode("always")
+    assert td.mode() == "always"
+    with pytest.raises(ValueError):
+        td.set_mode("sometimes")
+    assert td.mode() == "always"
+
+
+def test_always_mode_treats_every_session_without_assigning_an_arm(monkeypatch, capsys):
+    td.set_mode("always")
+    for i in range(4):
+        out = run_hook(
+            monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": f"s{i}", "prompt": "x"}
+        )
+        assert json.loads(out)["hookSpecificOutput"]["additionalContext"].startswith(td.INJECTED_MARKER)
+    assert td.assignments() == {}
+
+
+def test_always_mode_treats_a_session_previously_assigned_control(monkeypatch, capsys):
+    sid = pick("control")
+    td.set_mode("always")
+    out = run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": sid, "prompt": "x"})
+    assert json.loads(out)["hookSpecificOutput"]["additionalContext"].startswith(td.INJECTED_MARKER)
+
+
+def test_always_mode_compacts_a_large_resume(monkeypatch, capsys):
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: td.COMPACT_AT + 1)
+    td.set_mode("always")
+    out = run_hook(monkeypatch, capsys, {"hook_event_name": "SessionStart", "session_id": "new", "source": "resume"})
+    assert json.loads(out)["hookSpecificOutput"]["initialUserMessage"] == "/compact"
+
+
+def test_switching_back_to_experiment_resumes_assignment(monkeypatch, capsys):
+    td.set_mode("always")
+    td.set_mode("experiment")
+    run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "back", "prompt": "x"})
+    assert td.arm_of("back") in ("treated", "control")
+
+
+def test_mode_command_prints_and_sets(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["tokendiet.py", "mode", "always"])
+    td.main()
+    assert "always" in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", ["tokendiet.py", "mode"])
+    td.main()
+    assert "always" in capsys.readouterr().out
+
+
+def test_mode_command_rejects_unknown_values(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["tokendiet.py", "mode", "bogus"])
+    with pytest.raises(SystemExit):
+        td.main()
+    assert td.mode() == "experiment"
+
+
+def test_report_says_when_mode_is_always(capsys):
+    td.set_mode("always")
+    td.cmd_report()
+    assert "Mode is always" in capsys.readouterr().out
+
+
+def test_off_mode_injects_nothing_and_assigns_no_arm(monkeypatch, capsys):
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: td.NUDGE_AT + 1)
+    td.set_mode("off")
+    out = run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": "off1", "prompt": "x"})
+    assert out == ""
+    assert td.assignments() == {}
+
+
+def test_off_mode_skips_compaction_for_a_treated_session(monkeypatch, capsys):
+    sid = pick("treated")
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: td.COMPACT_AT + 1)
+    td.set_mode("off")
+    out = run_hook(monkeypatch, capsys, {"hook_event_name": "SessionStart", "session_id": sid, "source": "resume"})
+    assert out == ""
+
+
+def test_report_says_when_mode_is_off(capsys):
+    td.set_mode("off")
+    td.cmd_report()
+    assert "Mode is off" in capsys.readouterr().out

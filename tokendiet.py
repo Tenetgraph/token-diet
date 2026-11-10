@@ -46,6 +46,9 @@ MIN_PROMPTS = _env_int("TOKEN_DIET_MIN_PROMPTS", 6)
 #: appear here: SessionStart re-fires with that source after compacting, so
 #: injecting there would compact forever.
 COMPACT_SOURCES = ("resume", "fork")
+#: "experiment" splits sessions into treated and control; "always" treats every session;
+#: "off" makes the hooks do nothing.
+MODES = ("experiment", "always", "off")
 #: First line of the directive. Its presence in an attachment proves the
 #: injection reached the model, which is how a treated session is verified rather
 #: than assumed. Matching only attachments matters: a session that merely
@@ -144,6 +147,27 @@ def cost_baseline(session_id):
     """Cumulative cost already spent when this session was assigned."""
     got = assignments().get(sid_hash(session_id))
     return (got or {}).get("cost")
+
+
+def mode():
+    """The current mode, from the state dir. Anything unrecognised reads as experiment."""
+    path = state_dir() / "mode.txt"
+    value = path.read_text(encoding="utf-8").strip() if path.exists() else ""
+    return value if value in MODES else "experiment"
+
+
+def set_mode(value):
+    if value not in MODES:
+        raise ValueError(f"mode must be one of {', '.join(MODES)}")
+    (state_dir() / "mode.txt").write_text(value + "\n", encoding="utf-8")
+
+
+def is_treated(session_id, assign=False):
+    """Whether this session gets the treatment. Always mode records no arm, so the experiment data stays clean."""
+    if mode() == "always":
+        return True
+    arm = assign_arm(session_id) if assign else arm_of(session_id)
+    return arm == "treated"
 
 
 def state_dir():
@@ -396,13 +420,13 @@ def cmd_hook():
         event = json.load(sys.stdin)
         session_id = event.get("session_id") or ""
         name = event.get("hook_event_name")
-        if not session_id or os.environ.get(planusage.PROBE_ENV):
+        if not session_id or os.environ.get(planusage.PROBE_ENV) or mode() == "off":
             return
         if name == "SessionStart":
             ensure_installed_at()
             # Read-only: a session earns its arm by prompting, not by starting.
             # A resumed session already has one from its earlier prompts.
-            treated = arm_of(session_id) == "treated"
+            treated = is_treated(session_id)
             context = context_size(event.get("transcript_path") or "")
             fire = treated and event.get("source") in COMPACT_SOURCES and (context or 0) >= COMPACT_AT
             log_session_start(event, context, fire)
@@ -415,7 +439,7 @@ def cmd_hook():
         elif name == "UserPromptSubmit":
             ensure_installed_at()
             parts = []
-            if assign_arm(session_id) == "treated":
+            if is_treated(session_id, assign=True):
                 parts.append(directive()[0])
             nudge = compact_nudge(session_id, event.get("transcript_path") or "")
             if nudge:
@@ -442,7 +466,11 @@ def per_prompt(row):
 
 def cmd_report():
     rows, skipped = scan()
-    print(render(rows, skipped))
+    notes = {
+        "always": "\n\nMode is always: every session is treated, and no new sessions join the experiment.",
+        "off": "\n\nMode is off: the hooks do nothing, and no new sessions join the experiment.",
+    }
+    print(render(rows, skipped) + notes.get(mode(), ""))
 
 
 def _fmt(n):
@@ -687,9 +715,27 @@ def cmd_status():
     print("\n".join(lines))
 
 
+MODE_HELP = {
+    "experiment": "experiment: new sessions are split between treated and control, and the report compares them.",
+    "always": "always: every session gets the treatment. No new sessions join the experiment.",
+    "off": "off: no directive, no compaction and no nudge. Run /token-diet:mode experiment to turn it back on.",
+}
+
+
+def cmd_mode(args):
+    if args:
+        try:
+            set_mode(args[0])
+        except ValueError as exc:
+            sys.exit(f"Token Diet: {exc}")
+    print(f"Token Diet mode is {MODE_HELP[mode()]}")
+
+
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "report"
-    if which == "hook":
+    if which == "mode":
+        cmd_mode(sys.argv[2:])
+    elif which == "hook":
         cmd_hook()
     elif which == "status":
         cmd_status()
