@@ -54,6 +54,11 @@ MODES = ("experiment", "always", "off")
 #: than assumed. Matching only attachments matters: a session that merely
 #: discusses the directive carries the same text in ordinary output.
 INJECTED_MARKER = "Keep this session token-efficient"
+#: Handoff written before compaction and re-injected after it, capped to about 1.5k tokens.
+HANDOFF_MAX_CHARS = 6000
+HANDOFF_PROMPTS = 3
+HANDOFF_FILES = 15
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 
 def directive():
@@ -414,6 +419,43 @@ def scan():
     return rows, skipped
 
 
+def handoff_text(transcript_path, cwd=None):
+    """Recent user prompts and edited files, read from the transcript with no model call."""
+    prompts, files = [], []
+    with open(transcript_path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            content = (rec.get("message") or {}).get("content")
+            blocks = content if isinstance(content, list) else []
+            if rec.get("type") == "user":
+                if isinstance(content, str):
+                    prompts.append(content)
+                elif not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in blocks):
+                    prompts.append(" ".join(b.get("text", "") for b in blocks if isinstance(b, dict)))
+            for b in blocks:
+                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in EDIT_TOOLS:
+                    path = (b.get("input") or {}).get("file_path") or (b.get("input") or {}).get("notebook_path")
+                    if path and cwd and path.startswith(cwd.rstrip(os.sep) + os.sep):
+                        path = os.path.relpath(path, cwd)
+                    if path:
+                        files = [f for f in files if f != path] + [path]
+    per = HANDOFF_MAX_CHARS // (HANDOFF_PROMPTS + 2)
+    text = "Token Diet handoff: facts from before compaction.\n\nMost recent requests, oldest first:\n"
+    text += "\n".join(f"- {p.strip()[:per]}" for p in prompts[-HANDOFF_PROMPTS:])
+    if files:
+        text += "\n\nFiles edited, most recent last:\n" + "\n".join(f"- {f}" for f in files[-HANDOFF_FILES:])
+    return text[:HANDOFF_MAX_CHARS]
+
+
+def handoff_path(session_id):
+    path = state_dir() / "handoff"
+    path.mkdir(exist_ok=True)
+    return path / f"{sid_hash(session_id)}.md"
+
+
 def cmd_hook():
     """Inject on treated sessions and compact large resumes. Always exits 0."""
     try:
@@ -422,8 +464,19 @@ def cmd_hook():
         name = event.get("hook_event_name")
         if not session_id or os.environ.get(planusage.PROBE_ENV) or mode() == "off":
             return
-        if name == "SessionStart":
+        if name == "PreCompact":
+            if is_treated(session_id) and event.get("transcript_path"):
+                handoff_path(session_id).write_text(
+                    handoff_text(event["transcript_path"], event.get("cwd")), encoding="utf-8"
+                )
+        elif name == "SessionStart":
             ensure_installed_at()
+            saved = handoff_path(session_id)
+            if event.get("source") == "compact" and saved.exists():
+                text = saved.read_text(encoding="utf-8")
+                saved.unlink()
+                ctx = {"hookEventName": "SessionStart", "additionalContext": text}
+                print(json.dumps({"hookSpecificOutput": ctx}))
             # Read-only: a session earns its arm by prompting, not by starting.
             # A resumed session already has one from its earlier prompts.
             treated = is_treated(session_id)

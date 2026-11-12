@@ -12,6 +12,17 @@
         "description": "Token Diet: record when the experiment started"
       }
     ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/tokendiet.py\" hook"
+          }
+        ],
+        "description": "Token Diet: save a handoff before compaction"
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

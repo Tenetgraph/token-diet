@@ -706,3 +706,66 @@ def test_report_says_when_mode_is_off(capsys):
     td.set_mode("off")
     td.cmd_report()
     assert "Mode is off" in capsys.readouterr().out
+
+
+# --- handoff ---
+
+
+def user_prompt(text):
+    return {"type": "user", "message": {"role": "user", "content": text}}
+
+
+def tool_use(name, path):
+    return {
+        "type": "assistant",
+        "message": {"id": path, "content": [{"type": "tool_use", "name": name, "input": {"file_path": path}}]},
+    }
+
+
+def compact_session(tmp_path, monkeypatch, capsys, sid, lines):
+    path = transcript(tmp_path / "t" / f"{sid}.jsonl", lines)
+    run_hook(monkeypatch, capsys, {"hook_event_name": "PreCompact", "session_id": sid, "transcript_path": path})
+    return run_hook(monkeypatch, capsys, {"hook_event_name": "SessionStart", "session_id": sid, "source": "compact"})
+
+
+def test_handoff_carries_recent_prompts_and_edited_files_across_compaction(tmp_path, monkeypatch, capsys):
+    sid = pick("treated")
+    lines = [user_prompt(f"prompt {i}") for i in range(5)]
+    lines += [tool_use("Edit", "/repo/a.py"), tool_use("Write", "/repo/b.py"), tool_use("Read", "/repo/c.py")]
+    ctx = json.loads(compact_session(tmp_path, monkeypatch, capsys, sid, lines))["hookSpecificOutput"]
+    assert ctx["hookEventName"] == "SessionStart"
+    text = ctx["additionalContext"]
+    assert "prompt 4" in text and "prompt 2" in text and "prompt 1" not in text
+    assert "/repo/a.py" in text and "/repo/b.py" in text and "/repo/c.py" not in text
+
+
+def test_handoff_is_used_once(tmp_path, monkeypatch, capsys):
+    sid = pick("treated")
+    compact_session(tmp_path, monkeypatch, capsys, sid, [user_prompt("hi")])
+    again = run_hook(monkeypatch, capsys, {"hook_event_name": "SessionStart", "session_id": sid, "source": "compact"})
+    assert again == ""
+
+
+def test_handoff_is_capped(tmp_path, monkeypatch, capsys):
+    sid = pick("treated")
+    out = compact_session(tmp_path, monkeypatch, capsys, sid, [user_prompt("x" * 50_000)])
+    assert len(json.loads(out)["hookSpecificOutput"]["additionalContext"]) <= td.HANDOFF_MAX_CHARS
+
+
+def test_control_sessions_get_no_handoff(tmp_path, monkeypatch, capsys):
+    assert compact_session(tmp_path, monkeypatch, capsys, pick("control"), [user_prompt("hi")]) == ""
+
+
+def test_handoff_skips_tool_results_as_prompts(tmp_path, monkeypatch, capsys):
+    sid = pick("treated")
+    result = {"type": "user", "message": {"content": [{"type": "tool_result", "content": "SECRET OUTPUT"}]}}
+    out = compact_session(tmp_path, monkeypatch, capsys, sid, [user_prompt("real ask"), result])
+    text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert "real ask" in text and "SECRET OUTPUT" not in text
+
+
+def test_handoff_paths_are_relative_to_the_working_directory(tmp_path):
+    lines = [user_prompt("hi"), tool_use("Edit", "/repo/src/a.py"), tool_use("Edit", "/elsewhere/b.py")]
+    text = td.handoff_text(transcript(tmp_path / "t.jsonl", lines), cwd="/repo")
+    assert "- src/a.py" in text
+    assert "- /elsewhere/b.py" in text
