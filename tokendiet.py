@@ -530,6 +530,17 @@ def _fmt(n):
     return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1000 else f"{n:.0f}"
 
 
+NUMBER_WORDS = {n: w for n, w in enumerate("zero one two three four five six seven eight nine ten".split())}
+
+
+def _start_hint():
+    # Cowork runs Claude Code with this entrypoint.
+    if os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "local-agent":
+        n = NUMBER_WORDS.get(MIN_PROMPTS, str(MIN_PROMPTS))
+        return f"Open a new Claude Cowork session or submit at least {n} prompts to an existing one."
+    return "Open a new Claude Code session."
+
+
 def render(rows, skipped=0):
     text, version = directive()
     if installed_at() is None:
@@ -540,7 +551,7 @@ def render(rows, skipped=0):
     if small:
         tail = f"\n\n{len(small)} session(s) hidden: fewer than {MIN_PROMPTS} prompts since assignment." + tail
     if not rows:
-        return "Token Diet — no sessions measured yet. Open a new Claude Code session." + tail
+        return "Token Diet — no sessions measured yet. " + _start_hint() + tail
 
     out = [f"Token Diet — {len(rows)} session(s), directive d:{version}\n"]
     out.append(

@@ -769,3 +769,14 @@ def test_handoff_paths_are_relative_to_the_working_directory(tmp_path):
     text = td.handoff_text(transcript(tmp_path / "t.jsonl", lines), cwd="/repo")
     assert "- src/a.py" in text
     assert "- /elsewhere/b.py" in text
+
+
+def test_empty_report_points_cowork_users_at_cowork(monkeypatch):
+    install()
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "local-agent")
+    assert td.render([]).startswith(
+        "Token Diet — no sessions measured yet. Open a new Claude Cowork session"
+        f" or submit at least {td.NUMBER_WORDS[td.MIN_PROMPTS]} prompts to an existing one."
+    )
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+    assert "Open a new Claude Code session." in td.render([])
