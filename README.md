@@ -3,7 +3,7 @@
 A Claude plugin that cuts token spend and measures whether the cut was real. It is intentionally very simple and requires you to configure nothing. The default mode, "experiment", runs an experiment where only some sessions get the token-saving commands. This allows you to see token savings after you run somewhere between 8 and 10 sessions. Once you are convinced, change the mode to "always" to apply the token-savings to all future sessions.
 
 - Treated sessions get a short conciseness directive on every prompt, and are compacted
-when resumed with a large context.
+  when resumed with a large context.
 - Control sessions get neither.
 - `/token-diet` compares the two arms on your own sessions.
 
@@ -34,23 +34,25 @@ To install from a local clone instead:
 
 ### Claude Cowork
 
-Cowork, the agent mode in the Claude Desktop app, runs Claude Code in its own  
-environment, so it installs the plugin from a file rather than from a marketplace. In Cowork the plugin runs in always on model and token savings cannot be compared between sessions.
+Cowork, the agent mode in the Claude Desktop app, runs Claude Code in its own
+environment, so it installs the plugin from a file rather than from a marketplace.
+Each Cowork session starts with empty plugin state, so every session is treated: the
+plugin runs always-on, and token savings cannot be compared between sessions.
 
 1. Build the plugin file from a clone of this repository:
-   ```
-    zip -qr token-diet.plugin .claude-plugin commands hooks prompts tokendiet.py planusage.py README.md -x "*__pycache__*"
-   ```
-2. Upload `token-diet.plugin` in Cowork, for example by dropping it into a Cowork chat
 
+   ```
+   zip -qr token-diet.plugin .claude-plugin commands hooks prompts tokendiet.py planusage.py README.md -x "*__pycache__*"
+   ```
+
+2. Upload `token-diet.plugin` in Cowork, for example by dropping it into a Cowork chat
    and accepting the install.
 3. Start a new Cowork session.
 
 - Cowork keeps its own copy, so re-upload the file after each update.
 - Cowork stores its transcripts and the plugin's state inside its own environment, in
-`/root/.claude`, not in `~/.claude` on the Mac. Run `/token-diet:token-diet` and
-`/token-diet:status` inside Cowork to see Cowork sessions. They form an experiment
-separate from the local one.
+  `/root/.claude`, not in `~/.claude` on the Mac. Run `/token-diet:token-diet` and
+  `/token-diet:status` inside Cowork to see the current session.
 
 ## Where it works
 
@@ -69,10 +71,10 @@ itself runs on the local machine and reads `~/.claude`.
 | Claude Desktop chat mode | No | It has no hooks. [`desktop/`](desktop/README.md) has a paste-in version of the directive |
 
 - A GUI app launched from the Dock may run hooks with a shorter `PATH` than a terminal.
-If `python3` resolves only in the terminal, start the app from the terminal, or link
-`python3` into `/usr/bin` or `/usr/local/bin`.
+  If `python3` resolves only in the terminal, start the app from the terminal, or link
+  `python3` into `/usr/bin` or `/usr/local/bin`.
 - Sessions from every local environment land in the same experiment, because each one
-writes its transcripts to `~/.claude/projects`. Cowork is the exception.
+  writes its transcripts to `~/.claude/projects`. Cowork is the exception.
 
 ## Commands
 
@@ -98,19 +100,19 @@ writes its transcripts to `~/.claude/projects`. Cowork is the exception.
 ### The report
 
 - A session joins the experiment on its first prompt after install, and only what it
-spends from that point counts.
+  spends from that point counts.
 - 75% of new sessions are treated and 25% are control. Assignment balances toward that
-share rather than flipping a coin, because only a handful of sessions are long-lived.
+  share rather than flipping a coin, because only a handful of sessions are long-lived.
 - Sessions with fewer than 6 prompts are hidden, because they say little about either
-arm.
+  arm.
 - With few sessions, the differences are mostly noise. The report says so.
 - Cost is the API-equivalent figure at published rates. On a Pro or Max plan it is a
-yardstick, not a bill.
+  yardstick, not a bill.
 
 ### Status
 
 - Plan usage comes from a short interactive `claude` session that sends one tiny
-prompt. The result is cached for five minutes. Set `TOKEN_DIET_NO_PLAN=1` to skip it.
+  prompt. The result is cached for five minutes. Set `TOKEN_DIET_NO_PLAN=1` to skip it.
 - The status view needs the `claude` CLI on `PATH` to show plan usage.
 
 ### Automatic behaviour
@@ -130,10 +132,10 @@ Local only. The plugin sends nothing off the machine.
 
 - State lives in `~/.claude/token-diet/`.
 - Session ids are SHA-256 hashed before storage. The report records only counts, with
-no prompts, file contents, file paths or project names.
+  no prompts, file contents, file paths or project names.
 - The compaction handoff is the exception. It writes the last few prompts and edited
-file paths to `~/.claude/token-diet/handoff/` just before compaction and deletes the
-file once the compacted session has read it.
+  file paths to `~/.claude/token-diet/handoff/` just before compaction and deletes the
+  file once the compacted session has read it.
 
 ## Uninstall
 
