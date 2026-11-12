@@ -32,6 +32,27 @@ To install from a local clone instead:
 /plugin install token-diet@token-diet
 ```
 
+### Claude Cowork
+
+Cowork, the agent mode in the Claude Desktop app, runs Claude Code in its own
+environment, so it installs the plugin from a file rather than from a marketplace.
+
+1. Build the plugin file from a clone of this repository:
+
+   ```
+   zip -qr token-diet.plugin .claude-plugin commands hooks prompts tokendiet.py planusage.py README.md -x "*__pycache__*"
+   ```
+
+2. Upload `token-diet.plugin` in Cowork, for example by dropping it into a Cowork chat
+   and accepting the install.
+3. Start a new Cowork session.
+
+- Cowork keeps its own copy, so re-upload the file after each update.
+- Cowork stores its transcripts and the plugin's state inside its own environment, in
+  `/root/.claude`, not in `~/.claude` on the Mac. Run `/token-diet:token-diet` and
+  `/token-diet:status` inside Cowork to see Cowork sessions. They form an experiment
+  separate from the local one.
+
 ## Where it works
 
 The plugin needs Claude Code's hooks and plugin commands. It works anywhere Claude Code
@@ -44,14 +65,15 @@ itself runs on the local machine and reads `~/.claude`.
 | Claude Code extension for VS Code | Yes | Shares the plugins installed by the CLI |
 | Cursor | Yes | Through the Claude Code extension for VS Code, or the CLI in its terminal |
 | Conductor | Yes | Each workspace runs Claude Code, so every workspace session is in the experiment |
+| Claude Cowork (Claude Desktop) | Yes | Installed from a `.plugin` file, with its own state and report. See [Claude Cowork](#claude-cowork) |
 | Claude Code on the web (claude.ai/code) | No | Sessions run on a remote machine without the local `~/.claude` |
-| Claude Desktop chat app | No | It has no hooks. [`desktop/`](desktop/README.md) has a paste-in version of the directive |
+| Claude Desktop chat mode | No | It has no hooks. [`desktop/`](desktop/README.md) has a paste-in version of the directive |
 
 - A GUI app launched from the Dock may run hooks with a shorter `PATH` than a terminal.
   If `python3` resolves only in the terminal, start the app from the terminal, or link
   `python3` into `/usr/bin` or `/usr/local/bin`.
-- Sessions from every environment land in the same experiment, because every
-  environment writes its transcripts to `~/.claude/projects`.
+- Sessions from every local environment land in the same experiment, because each one
+  writes its transcripts to `~/.claude/projects`. Cowork is the exception.
 
 ## Commands
 
@@ -101,14 +123,18 @@ These run from the hooks, with no command.
 | Conciseness directive on every prompt | Treated sessions | Text in `prompts/directive.md` |
 | `/compact` on resume or fork once context reaches 200K | Treated sessions | `TOKEN_DIET_COMPACT_AT` |
 | One-line nudge to run `/compact` at 400K context, then every further 100K | All sessions | `TOKEN_DIET_NUDGE_AT`, `TOKEN_DIET_NUDGE_STEP` |
+| Handoff of the last 3 requests and the last 15 edited files across any compaction | Treated sessions | Capped at 6,000 characters |
 
 ## Privacy
 
 Local only. The plugin sends nothing off the machine.
 
 - State lives in `~/.claude/token-diet/`.
-- Session ids are SHA-256 hashed before storage. No prompts, file contents, file paths
-  or project names are recorded, only counts.
+- Session ids are SHA-256 hashed before storage. The report records only counts, with
+  no prompts, file contents, file paths or project names.
+- The compaction handoff is the exception. It writes the last few prompts and edited
+  file paths to `~/.claude/token-diet/handoff/` just before compaction and deletes the
+  file once the compacted session has read it.
 
 ## Uninstall
 
