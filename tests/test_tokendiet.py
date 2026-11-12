@@ -780,3 +780,11 @@ def test_empty_report_points_cowork_users_at_cowork(monkeypatch):
     )
     monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
     assert "Open a new Claude Code session." in td.render([])
+
+
+def test_status_skips_the_plan_probe_when_the_host_holds_the_login(monkeypatch, capsys):
+    monkeypatch.delenv("TOKEN_DIET_NO_PLAN")
+    monkeypatch.setenv("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "1")
+    monkeypatch.setattr(td.planusage, "cached", lambda *a, **k: pytest.fail("probe must not run without a login"))
+    td.cmd_status()
+    assert "plan           not available here." in capsys.readouterr().out

@@ -533,9 +533,13 @@ def _fmt(n):
 NUMBER_WORDS = {n: w for n, w in enumerate("zero one two three four five six seven eight nine ten".split())}
 
 
-def _start_hint():
+def in_cowork():
     # Cowork runs Claude Code with this entrypoint.
-    if os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "local-agent":
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "local-agent"
+
+
+def _start_hint():
+    if in_cowork():
         n = NUMBER_WORDS.get(MIN_PROMPTS, str(MIN_PROMPTS))
         return f"Open a new Claude Cowork session or submit at least {n} prompts to an existing one."
     return "Open a new Claude Code session."
@@ -746,7 +750,10 @@ def current_session():
 def cmd_status():
     per = window_usage()
     lines = ["Token Diet status (last 5 hours)"]
-    if os.environ.get("TOKEN_DIET_NO_PLAN") != "1":
+    if os.environ.get("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"):
+        # The host holds the login, so a second claude process has none and cannot report limits.
+        lines.append("  plan           not available here. Claude Desktop and claude.ai show it under Settings → Usage")
+    elif os.environ.get("TOKEN_DIET_NO_PLAN") != "1":
         lines.append(planusage.describe(planusage.cached(state_dir() / "plan_usage.json")))
     path = current_session()
     if path:
