@@ -202,27 +202,6 @@ def ensure_installed_at():
         path.write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"), encoding="utf-8")
 
 
-def started_at(transcript_path, limit=200):
-    """Session start time: the first parseable timestamp.
-
-    The opening record is not reliably timestamped — last-prompt and ai-title
-    rows carry none — so scan forward rather than trusting line one. None means
-    unknown, which callers must never read as recent.
-    """
-    with open(transcript_path, encoding="utf-8", errors="replace") as fh:
-        for i, line in enumerate(fh):
-            if i >= limit:
-                break
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            got = ts(rec.get("timestamp"))
-            if got is not None:
-                return got
-    return None
-
-
 def context_size(transcript_path, window=3_000_000):
     """Current context size, from the newest assistant record's usage.
 

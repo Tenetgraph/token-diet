@@ -1,9 +1,10 @@
 # Token Diet for Claude Desktop
 
-Claude Desktop can't run the plugin. It has no hook system, and an installed
-extension can't inject instructions or read token counts, so there is nothing to
-automate and nothing to measure. See [Why there's no Desktop
-plugin](#why-theres-no-desktop-plugin) below.
+Claude Desktop's chat mode can't run the plugin. Chat has no hook system, and an
+installed extension can't inject instructions or read token counts, so there is
+nothing to automate and nothing to measure. Cowork in Claude Desktop does run the
+plugin; the main [README](../README.md) covers installing it there. See [Why chat mode has no
+plugin](#why-chat-mode-has-no-plugin) below.
 
 What does work is setting the directive once, by hand. It takes about a minute.
 
@@ -37,11 +38,11 @@ Keep responses token-efficient:
 - Match length to the question. A yes/no question gets a yes or no.
 ```
 
-## Why there's no Desktop plugin
+## Why chat mode has no plugin
 
 The Claude Code version of this works because a `SessionStart` hook can inject text
 into the model's context and the transcript records real token usage. Neither exists
-on Desktop:
+in Desktop's chat mode:
 
 - The MCP `instructions` field is **stored but never read** by Claude Desktop
   ([claude-code#43749](https://github.com/anthropics/claude-code/issues/43749)), and
