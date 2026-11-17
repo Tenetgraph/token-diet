@@ -1,8 +1,12 @@
-"""Plan usage percent, read from the status line data of a short interactive claude session.
+"""Plan usage percent for the logged-in Claude account.
 
-Claude Code sends `rate_limits` only to a status line command, and only in an interactive
-session after its first reply. This starts one in a pseudo-terminal, sends a tiny prompt,
-and reads the field from the payload its status line receives.
+The first source is Anthropic's usage endpoint, called with Claude Code's own login. It is
+undocumented, but it answers for every plan, Team included, in milliseconds.
+
+The fallback is Claude Code's documented status line data. Claude Code sends `rate_limits`
+only to a status line command, only in an interactive session after its first reply, and
+only for Pro, Max and Ultra plans. This starts one in a pseudo-terminal, sends a tiny
+prompt, and reads the field from the payload its status line receives.
 """
 
 import json
@@ -11,8 +15,14 @@ import pty
 import select
 import shlex
 import signal
+
+# only a fixed argv to the macOS security tool
+import subprocess  # nosec B404
+import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -22,6 +32,71 @@ SETTLE_S = 2
 CACHE_TTL_S = 300
 PROBE_ENV = "TOKEN_DIET_PROBE"
 BAR_WIDTH = 10
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+USAGE_BETA = "oauth-2025-04-20"
+KEYCHAIN_SERVICE = "Claude Code-credentials"
+CREDENTIALS_FILE = Path.home() / ".claude" / ".credentials.json"
+API_TIMEOUT_S = 10
+WINDOWS = ("five_hour", "seven_day")
+
+
+def access_token():
+    """Claude Code's OAuth access token: the macOS Keychain first, then the credentials file."""
+    raw = ""
+    if sys.platform == "darwin":
+        try:
+            # fixed argv to the macOS security tool, no shell
+            raw = subprocess.run(  # nosec B603 B607
+                ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            raw = ""
+    if not raw and CREDENTIALS_FILE.exists():
+        raw = CREDENTIALS_FILE.read_text(encoding="utf-8")
+    try:
+        return json.loads(raw)["claudeAiOauth"]["accessToken"] or None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _api_window(bucket):
+    """One endpoint window in the status line shape. The reset time is rounded to the minute,
+    because the endpoint reports it with microseconds that differ from call to call."""
+    if not isinstance(bucket, dict) or bucket.get("utilization") is None:
+        return None
+    try:
+        reset = datetime.fromisoformat(bucket["resets_at"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        reset = None
+    return {"used_percentage": bucket["utilization"], "resets_at": round(reset / 60) * 60 if reset else None}
+
+
+def fetch_api(token=access_token, opener=urllib.request.urlopen, timeout=API_TIMEOUT_S):
+    """The plan windows from Anthropic's usage endpoint, or None when it cannot answer."""
+    secret = token()
+    if not secret:
+        return None
+    request = urllib.request.Request(
+        USAGE_URL, headers={"Authorization": f"Bearer {secret}", "anthropic-beta": USAGE_BETA}
+    )
+    try:
+        # a fixed https URL
+        with opener(request, timeout=timeout) as response:  # nosec B310
+            data = json.load(response)
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    limits = {key: window for key in WINDOWS if (window := _api_window(data.get(key)))}
+    return limits or None
+
+
+def fetch_any():
+    """The endpoint first, because it is fast and covers every plan; the status line probe after."""
+    return fetch_api() or fetch()
 
 
 def fetch(claude="claude", timeout=TIMEOUT_S):
@@ -86,7 +161,7 @@ def _stop(pid, fd):
     os.close(fd)
 
 
-def cached(path, fetcher=fetch, ttl=CACHE_TTL_S):
+def cached(path, fetcher=fetch_any, ttl=CACHE_TTL_S):
     """Fetch through a small cache file, so repeated status calls stay fast."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -117,7 +192,7 @@ def _window(name, w):
 def describe(limits):
     """One status line for the plan windows."""
     if not limits:
-        return "  plan           unavailable (claude did not report its limits)"
+        return "  plan           unavailable (neither the usage endpoint nor claude reported limits)"
     parts = [
         _window(label, limits[key]) for key, label in (("five_hour", "5h"), ("seven_day", "7d")) if limits.get(key)
     ]

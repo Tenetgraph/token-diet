@@ -111,9 +111,12 @@ itself runs on the local machine and reads `~/.claude`.
 
 ### Status
 
-- Plan usage comes from a short interactive `claude` session that sends one tiny
-  prompt. The result is cached for five minutes. Set `TOKEN_DIET_NO_PLAN=1` to skip it.
-- The status view needs the `claude` CLI on `PATH` to show plan usage.
+- Plan usage comes from Anthropic's usage endpoint, called with Claude Code's own login.
+  The endpoint is undocumented and can change. It answers for every plan, Team included.
+- If the endpoint cannot answer, plan usage comes from a short interactive `claude`
+  session that sends one tiny prompt. That works only on Pro, Max and Ultra plans, and
+  needs the `claude` CLI on `PATH`.
+- The result is cached for five minutes. Set `TOKEN_DIET_NO_PLAN=1` to skip it.
 
 ### Automatic behaviour
 
@@ -125,10 +128,13 @@ These run from the hooks, with no command.
 | `/compact` on resume or fork once context reaches 200K | Treated sessions | `TOKEN_DIET_COMPACT_AT` |
 | One-line nudge to run `/compact` at 400K context, then every further 100K | All sessions | `TOKEN_DIET_NUDGE_AT`, `TOKEN_DIET_NUDGE_STEP` |
 | Handoff of the last 3 requests and the last 15 edited files across any compaction | Treated sessions | Capped at 6,000 characters |
+| Compaction once per 5-hour window when plan usage reaches 75%, at the end of a turn | All sessions, on Claude Code 2.1.290 or later | `TOKEN_DIET_PLAN_COMPACT_AT` |
 
 ## Privacy
 
-Local only. The plugin sends nothing off the machine.
+Local, except for plan usage. The only thing the plugin sends off the machine is the
+plan usage request: Claude Code's login token goes to `api.anthropic.com`, the same
+service Claude Code already sends it to. Nothing about sessions goes with it.
 
 - State lives in `~/.claude/token-diet/`.
 - Session ids are SHA-256 hashed before storage. The report records only counts, with
