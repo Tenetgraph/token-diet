@@ -101,7 +101,7 @@ itself runs on the local machine and reads `~/.claude`.
 
 - A session joins the experiment on its first prompt after install, and only what it
   spends from that point counts.
-- 75% of new sessions are treated and 25% are control. Assignment balances toward that
+- 60% of new sessions are treated and 40% are control. Assignment balances toward that
   share rather than flipping a coin, because only a handful of sessions are long-lived.
 - Sessions with fewer than 6 prompts are hidden, because they say little about either
   arm.

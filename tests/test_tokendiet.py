@@ -1,5 +1,6 @@
 import io
 import json
+import math
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -217,7 +218,7 @@ def test_phantom_sessions_do_not_consume_the_balance(monkeypatch, capsys):
             },
         )
     arms = [td.assign_arm(f"real{i}") for i in range(4)]
-    assert arms.count("treated") == int(4 * td.TREATED_SHARE)  # phantoms took no slots
+    assert arms.count("treated") == math.ceil(4 * td.TREATED_SHARE)  # phantoms took no slots
 
 
 def test_hook_never_raises_or_prints_on_bad_input(monkeypatch, capsys):

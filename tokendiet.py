@@ -37,7 +37,7 @@ def _env_int(name, default):
 #: Context size at or above which a resumed treated session is compacted.
 COMPACT_AT = _env_int("TOKEN_DIET_COMPACT_AT", 200_000)
 #: Fraction of new sessions assigned to the treated arm.
-TREATED_SHARE = 0.75
+TREATED_SHARE = 0.6
 #: Sessions with fewer prompts are left out of the table and the arm means. Every
 #: Conductor restart leaves one-prompt sessions sitting at the ~69k base context,
 #: which say nothing about either arm and drag both averages toward empty.
