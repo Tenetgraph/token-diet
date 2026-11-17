@@ -118,6 +118,7 @@ itself runs on the local machine and reads `~/.claude`.
   session that sends one tiny prompt. That works only on Pro, Max and Ultra plans, and
   needs the `claude` CLI on `PATH`.
 - The result is cached for five minutes. Set `TOKEN_DIET_NO_PLAN=1` to skip it.
+- Cowork holds the login itself, so its status links to claude.ai's usage page instead.
 
 ### Automatic behaviour
 

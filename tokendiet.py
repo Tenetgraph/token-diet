@@ -38,6 +38,7 @@ def _env_int(name, default):
 COMPACT_AT = _env_int("TOKEN_DIET_COMPACT_AT", 200_000)
 #: Fraction of new sessions assigned to the treated arm.
 TREATED_SHARE = 0.6
+USAGE_URL = "https://claude.ai/new#settings/usage"
 #: Sessions with fewer prompts are left out of the table and the arm means. Every
 #: Conductor restart leaves one-prompt sessions sitting at the ~69k base context,
 #: which say nothing about either arm and drag both averages toward empty.
@@ -731,7 +732,7 @@ def cmd_status():
     lines = ["Token Diet status (last 5 hours)"]
     if os.environ.get("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"):
         # The host holds the login, so a second claude process has none and cannot report limits.
-        lines.append("  plan           not available here. Claude Desktop and claude.ai show it under Settings → Usage")
+        lines.append(f"  plan           see {USAGE_URL}")
     elif os.environ.get("TOKEN_DIET_NO_PLAN") != "1":
         lines.append(planusage.describe(planusage.cached(state_dir() / "plan_usage.json")))
     path = current_session()

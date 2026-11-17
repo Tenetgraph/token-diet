@@ -8,4 +8,5 @@ Run this and print its output verbatim:
 python3 "${CLAUDE_PLUGIN_ROOT}/tokendiet.py" status
 ```
 
-Do not recompute, extrapolate from, or add to the numbers.
+Do not recompute, extrapolate from, or add to the numbers. If the output contains a URL,
+repeat it below the output as a clickable Markdown link.
