@@ -39,17 +39,18 @@ environment, so it installs the plugin from a file rather than from a marketplac
 Each Cowork session starts with empty plugin state, so every session is treated: the
 plugin runs always-on, and token savings cannot be compared between sessions.
 
-1. Build the plugin file from a clone of this repository:
+1. Pull the latest version in a clone of this repository, then build the plugin file:
 
    ```
-   zip -qr token-diet.plugin .claude-plugin commands hooks prompts tokendiet.py planusage.py README.md -x "*__pycache__*"
+   git pull
+   zip -qr token-diet.plugin .claude-plugin commands hooks prompts tokendiet.py planusage.py README.md -x "*__pycache__*" "*.test.ts"
    ```
 
 2. Upload `token-diet.plugin` in Cowork, for example by dropping it into a Cowork chat
    and accepting the install.
 3. Start a new Cowork session.
 
-- Cowork keeps its own copy, so re-upload the file after each update.
+- Cowork keeps its own copy, so after each update pull, rebuild and re-upload the file.
 - Cowork stores its transcripts and the plugin's state inside its own environment, in
   `/root/.claude`, not in `~/.claude` on the Mac. Run `/token-diet:token-diet` and
   `/token-diet:status` inside Cowork to see the current session.
