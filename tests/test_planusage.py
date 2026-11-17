@@ -79,3 +79,92 @@ def test_bar_fills_in_proportion_and_clamps():
 def test_describe_reports_unavailable_limits():
     assert "unavailable" in pu.describe(None)
     assert "unavailable" in pu.describe({"five_hour": {"used_percentage": None}})
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, *args):
+        return self.body.encode()
+
+
+ENDPOINT = {
+    "five_hour": {"utilization": 28.0, "resets_at": "2026-11-17T21:20:00.941468+00:00"},
+    "seven_day": {"utilization": 12.0, "resets_at": "2026-11-20T19:00:00.123+00:00"},
+    "seven_day_opus": None,
+}
+
+
+def opener_for(body, seen=None):
+    def opener(request, timeout):
+        if seen is not None:
+            seen.append(request)
+        return FakeResponse(body)
+
+    return opener
+
+
+def test_fetch_api_maps_endpoint_windows_to_the_status_line_shape():
+    seen = []
+    limits = pu.fetch_api(token=lambda: "tok", opener=opener_for(json.dumps(ENDPOINT), seen))
+    reset = pu.datetime.fromisoformat("2026-11-17T21:20:00+00:00").timestamp()
+    assert limits["five_hour"] == {"used_percentage": 28.0, "resets_at": reset}
+    assert limits["seven_day"]["used_percentage"] == 12.0
+    assert "seven_day_opus" not in limits
+    assert seen[0].full_url == pu.USAGE_URL
+    assert seen[0].get_header("Authorization") == "Bearer tok"
+
+
+def test_fetch_api_rounds_reset_to_the_minute_so_the_window_id_is_stable():
+    later = dict(ENDPOINT, five_hour={"utilization": 30.0, "resets_at": "2026-11-17T21:20:00.002+00:00"})
+    a = pu.fetch_api(token=lambda: "tok", opener=opener_for(json.dumps(ENDPOINT)))
+    b = pu.fetch_api(token=lambda: "tok", opener=opener_for(json.dumps(later)))
+    assert a["five_hour"]["resets_at"] == b["five_hour"]["resets_at"]
+
+
+def test_fetch_api_returns_none_without_a_token():
+    def never(*args, **kwargs):
+        raise AssertionError("no request without a token")
+
+    assert pu.fetch_api(token=lambda: None, opener=never) is None
+
+
+def test_fetch_api_returns_none_when_the_request_fails():
+    def failing(request, timeout):
+        raise pu.urllib.error.URLError("offline")
+
+    assert pu.fetch_api(token=lambda: "tok", opener=failing) is None
+
+
+def test_fetch_api_returns_none_when_no_window_has_a_figure():
+    body = json.dumps({"five_hour": None, "seven_day": {"utilization": None}})
+    assert pu.fetch_api(token=lambda: "tok", opener=opener_for(body)) is None
+
+
+def test_access_token_reads_the_credentials_file(tmp_path, monkeypatch):
+    creds = tmp_path / ".credentials.json"
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "from-file"}}), encoding="utf-8")
+    monkeypatch.setattr(pu.sys, "platform", "linux")
+    monkeypatch.setattr(pu, "CREDENTIALS_FILE", creds)
+    assert pu.access_token() == "from-file"
+
+
+def test_access_token_is_none_without_credentials(tmp_path, monkeypatch):
+    monkeypatch.setattr(pu.sys, "platform", "linux")
+    monkeypatch.setattr(pu, "CREDENTIALS_FILE", tmp_path / "missing.json")
+    assert pu.access_token() is None
+
+
+def test_fetch_any_prefers_the_endpoint_and_falls_back_to_the_probe(monkeypatch):
+    monkeypatch.setattr(pu, "fetch_api", lambda: {"five_hour": {"used_percentage": 1}})
+    monkeypatch.setattr(pu, "fetch", lambda: LIMITS)
+    assert pu.fetch_any() == {"five_hour": {"used_percentage": 1}}
+    monkeypatch.setattr(pu, "fetch_api", lambda: None)
+    assert pu.fetch_any() == LIMITS

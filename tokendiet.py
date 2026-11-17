@@ -789,6 +789,9 @@ def main():
         cmd_hook()
     elif which == "status":
         cmd_status()
+    elif which == "plan-json":
+        # The endpoint only: the add-on calls this after every turn and cannot wait for a probe.
+        print(json.dumps(planusage.cached(state_dir() / "plan_usage.json", fetcher=planusage.fetch_api)))
     else:
         cmd_report()
 

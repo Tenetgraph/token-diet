@@ -789,3 +789,18 @@ def test_status_skips_the_plan_probe_when_the_host_holds_the_login(monkeypatch, 
     monkeypatch.setattr(td.planusage, "cached", lambda *a, **k: pytest.fail("probe must not run without a login"))
     td.cmd_status()
     assert "plan           not available here." in capsys.readouterr().out
+
+
+def test_plan_json_prints_the_cached_limits(monkeypatch, capsys):
+    limits = {"five_hour": {"used_percentage": 80, "resets_at": 1794953000}}
+    monkeypatch.setattr(td.planusage, "cached", lambda *a, **k: limits)
+    monkeypatch.setattr(td.sys, "argv", ["tokendiet.py", "plan-json"])
+    td.main()
+    assert json.loads(capsys.readouterr().out) == limits
+
+
+def test_plan_json_prints_null_when_no_limits(monkeypatch, capsys):
+    monkeypatch.setattr(td.planusage, "cached", lambda *a, **k: None)
+    monkeypatch.setattr(td.sys, "argv", ["tokendiet.py", "plan-json"])
+    td.main()
+    assert capsys.readouterr().out.strip() == "null"
