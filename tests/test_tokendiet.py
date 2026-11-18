@@ -2,6 +2,7 @@ import io
 import json
 import math
 import os
+import zipfile
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -13,6 +14,8 @@ import tokendiet as td
 def isolate(tmp_path, monkeypatch):
     monkeypatch.setenv("TOKEN_DIET_DIR", str(tmp_path / "store"))
     monkeypatch.setenv("TOKEN_DIET_NO_PLAN", "1")
+    monkeypatch.delenv("TOKEN_DIET_COMPACT_AT", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     monkeypatch.setattr(td, "PROJECTS", tmp_path / "projects")
     (tmp_path / "projects").mkdir()
 
@@ -774,7 +777,7 @@ def test_handoff_paths_are_relative_to_the_working_directory(tmp_path):
 
 def test_empty_report_points_cowork_users_at_cowork(monkeypatch):
     install()
-    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "local-agent")
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "remote_cowork")
     assert td.render([]).startswith(
         "Token Diet — no sessions measured yet. Open a new Claude Cowork session"
         f" or submit at least {td.NUMBER_WORDS[td.MIN_PROMPTS]} prompts to an existing one."
@@ -804,3 +807,97 @@ def test_plan_json_prints_null_when_no_limits(monkeypatch, capsys):
     monkeypatch.setattr(td.sys, "argv", ["tokendiet.py", "plan-json"])
     td.main()
     assert capsys.readouterr().out.strip() == "null"
+
+
+@pytest.mark.parametrize(("text", "want"), [("150k", 150_000), ("0.5m", 500_000), ("150,000", 150_000)])
+def test_parse_tokens_reads_suffixes_and_commas(text, want):
+    assert td.parse_tokens(text) == want
+
+
+@pytest.mark.parametrize("text", ["abc", "5k", "2m", ""])
+def test_parse_tokens_rejects_junk_and_out_of_range(text):
+    with pytest.raises(ValueError):
+        td.parse_tokens(text)
+
+
+def test_compact_at_defaults_to_200k():
+    assert td.compact_at() == td.COMPACT_AT
+
+
+def test_compact_at_command_saves_the_threshold(capsys):
+    td.cmd_compact_at(["150k"])
+    assert "150k" in capsys.readouterr().out
+    assert td.compact_at() == 150_000
+
+
+def test_compact_at_command_rejects_a_bad_value():
+    with pytest.raises(SystemExit):
+        td.cmd_compact_at(["lots"])
+    assert td.compact_at() == td.COMPACT_AT
+
+
+def test_env_var_outranks_the_saved_threshold(monkeypatch):
+    td.cmd_compact_at(["150k"])
+    monkeypatch.setenv("TOKEN_DIET_COMPACT_AT", "300000")
+    assert td.compact_at() == 300_000
+
+
+def test_packaged_default_applies_when_nothing_is_saved(tmp_path, monkeypatch):
+    (tmp_path / "defaults.json").write_text(json.dumps({"compact_at": 120_000}))
+    monkeypatch.setattr(td, "HOME", tmp_path)
+    assert td.compact_at() == 120_000
+    td.cmd_compact_at(["150k"])
+    assert td.compact_at() == 150_000
+
+
+def test_resume_compacts_at_the_saved_threshold(monkeypatch, capsys):
+    td.cmd_compact_at(["100k"])
+    capsys.readouterr()
+    monkeypatch.setattr(td, "context_size", lambda *a, **k: 150_000)
+    out = run_hook(
+        monkeypatch,
+        capsys,
+        {"hook_event_name": "SessionStart", "session_id": pick("treated"), "source": "resume", "transcript_path": "x"},
+    )
+    assert json.loads(out)["hookSpecificOutput"]["initialUserMessage"] == "/compact"
+
+
+def test_package_bakes_the_threshold_into_the_plugin_file(tmp_path):
+    td.cmd_compact_at(["150k"])
+    dest = td.build_package(tmp_path / "token-diet.plugin")
+    with zipfile.ZipFile(dest) as zf:
+        names = set(zf.namelist())
+        assert json.loads(zf.read("defaults.json")) == {"compact_at": 150_000}
+    assert {".claude-plugin/plugin.json", "hooks/hooks.json", "tokendiet.py", "commands/compact-at.md"} <= names
+    assert not any("__pycache__" in n or n.endswith(".test.ts") or n.startswith("tests/") for n in names)
+
+
+@pytest.mark.parametrize("entrypoint", td.COWORK_ENTRYPOINTS)
+def test_compact_at_in_cowork_builds_a_plugin_file_in_outputs(tmp_path, monkeypatch, capsys, entrypoint):
+    outputs = tmp_path / "outputs"
+    outputs.mkdir()
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", entrypoint)
+    monkeypatch.setattr(td, "COWORK_OUTPUTS", (tmp_path / "missing", outputs))
+    td.cmd_compact_at(["150k"])
+    assert "Install it in Cowork" in capsys.readouterr().out
+    with zipfile.ZipFile(outputs / "token-diet.plugin") as zf:
+        assert json.loads(zf.read("defaults.json")) == {"compact_at": 150_000}
+
+
+def test_compact_at_outside_cowork_builds_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(td, "COWORK_OUTPUTS", (tmp_path,))
+    td.cmd_compact_at(["150k"])
+    assert not (tmp_path / "token-diet.plugin").exists()
+
+
+def test_compact_at_in_cowork_skips_the_build_when_the_install_already_has_the_value(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "defaults.json").write_text(json.dumps({"compact_at": 150_000}))
+    monkeypatch.setattr(td, "HOME", home)
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "remote_cowork")
+    monkeypatch.setattr(td, "COWORK_OUTPUTS", (tmp_path,))
+    td.cmd_compact_at(["150k"])
+    assert "Install it" not in capsys.readouterr().out
+    assert not (tmp_path / "token-diet.plugin").exists()

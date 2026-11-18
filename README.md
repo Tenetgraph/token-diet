@@ -34,26 +34,62 @@ To install from a local clone instead:
 
 ### Claude Cowork
 
-Cowork, the agent mode in the Claude Desktop app, runs Claude Code in its own
+Cowork, the agent mode in the Claude Desktop app, runs Claude Code in its own cloud
 environment, so it installs the plugin from a file rather than from a marketplace.
 Each Cowork session starts with empty plugin state, so every session is treated: the
 plugin runs always-on, and token savings cannot be compared between sessions.
 
-1. Pull the latest version in a clone of this repository, then build the plugin file:
+#### Install
+
+1. In a clone of this repository on the Mac, build the plugin file:
 
    ```
    git pull
-   zip -qr token-diet.plugin .claude-plugin commands hooks prompts tokendiet.py planusage.py README.md -x "*__pycache__*" "*.test.ts"
+   python3 tokendiet.py package
    ```
 
-2. Upload `token-diet.plugin` in Cowork, for example by dropping it into a Cowork chat
-   and accepting the install.
-3. Start a new Cowork session.
+   This writes `token-diet.plugin` in the current folder.
+2. In a Cowork chat, attach `token-diet.plugin` and ask: "Show a card that lets me install
+   this plugin."
+3. Click **Install** on the card. Typing "install" does not work: the session cannot
+   install plugins itself.
+4. Start a new Cowork session. Plugins load only when a session starts.
+5. Run `/token-diet:compact-at`. A reply such as "Token Diet compacts treated sessions on
+   resume once context reaches 200k" confirms the plugin is loaded.
 
-- Cowork keeps its own copy, so after each update pull, rebuild and re-upload the file.
+If no card appears, use **Customize → Plugins**: remove the current token-diet, then choose
+**Add → Upload plugin** and pick the file.
+
+#### Change the compaction threshold
+
+Cowork forgets saved settings between sessions, so the threshold has to travel inside the
+plugin file.
+
+1. In any Cowork session, run `/token-diet:compact-at 150k`, with the value you want
+   between 10k and 1M.
+2. The reply ends with "Built …/token-diet.plugin with compaction at 150k", followed by a
+   plugin card. Until it is installed, the value applies to the current session only.
+3. Click **Install** on the card. No download is needed.
+4. Start a new Cowork session and run `/token-diet:compact-at`. It shows the new value and
+   offers no card.
+
+#### Update
+
+1. Build and install the new version as in Install. A new version comes with the default
+   200k.
+2. If a custom threshold is in use, run `/token-diet:compact-at` with it again in a new
+   session and install the card it offers.
+
+Building on a Mac where `/token-diet:compact-at` was set in Claude Code bakes that value into
+the file instead, so step 2 is not needed there.
+
+#### What differs in Cowork
+
 - Cowork stores its transcripts and the plugin's state inside its own environment, in
   `/root/.claude`, not in `~/.claude` on the Mac. Run `/token-diet:token-diet` and
   `/token-diet:status` inside Cowork to see the current session.
+- `/token-diet:status` links to claude.ai's usage page instead of showing plan usage,
+  because Cowork holds the login.
 
 ## Where it works
 
@@ -87,6 +123,8 @@ itself runs on the local machine and reads `~/.claude`.
 | `/token-diet:mode always` | Treats every session and adds no new sessions to the experiment |
 | `/token-diet:mode off` | Turns the plugin off: no directive, no compaction and no nudge. The report and status still work |
 | `/token-diet:mode experiment` | Resumes the treated-versus-control split. This is the default |
+| `/token-diet:compact-at` | Shows the context size at which treated sessions compact on resume |
+| `/token-diet:compact-at 150k` | Sets that size, between 10k and 1M. It is saved in `~/.claude/token-diet` and survives plugin updates. In Cowork it also builds a new plugin file to upload |
 
 ### Turning it off
 
@@ -127,7 +165,7 @@ These run from the hooks, with no command.
 | Behaviour | Applies to | Setting |
 |---|---|---|
 | Conciseness directive on every prompt | Treated sessions | Text in `prompts/directive.md` |
-| `/compact` on resume or fork once context reaches 200K | Treated sessions | `TOKEN_DIET_COMPACT_AT` |
+| `/compact` on resume or fork once context reaches 200K | Treated sessions | `/token-diet:compact-at`, or `TOKEN_DIET_COMPACT_AT`, which overrides it |
 | One-line nudge to run `/compact` at 400K context, then every further 100K | All sessions | `TOKEN_DIET_NUDGE_AT`, `TOKEN_DIET_NUDGE_STEP` |
 | Handoff of the last 3 requests and the last 15 edited files across any compaction | Treated sessions | Capped at 6,000 characters |
 | Compaction once per 5-hour window when plan usage reaches 75%, at the end of a turn | All sessions, on Claude Code 2.1.290 or later | `TOKEN_DIET_PLAN_COMPACT_AT` |

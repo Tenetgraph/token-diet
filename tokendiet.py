@@ -17,6 +17,7 @@ import json
 import os
 import statistics
 import sys
+import zipfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,8 +35,11 @@ def _env_int(name, default):
         return default
 
 
-#: Context size at or above which a resumed treated session is compacted.
-COMPACT_AT = _env_int("TOKEN_DIET_COMPACT_AT", 200_000)
+#: Default context size at or above which a resumed treated session is compacted.
+COMPACT_AT = 200_000
+COMPACT_AT_RANGE = (10_000, 1_000_000)
+#: What a plugin package holds, relative to the plugin root.
+PACKAGE_PATHS = (".claude-plugin", "commands", "hooks", "prompts", "tokendiet.py", "planusage.py", "README.md")
 #: Fraction of new sessions assigned to the treated arm.
 TREATED_SHARE = 0.6
 USAGE_URL = "https://claude.ai/new#settings/usage"
@@ -166,6 +170,42 @@ def set_mode(value):
     if value not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
     (state_dir() / "mode.txt").write_text(value + "\n", encoding="utf-8")
+
+
+def parse_tokens(text):
+    """'150k', '1.5m' or '150000' as a token count within COMPACT_AT_RANGE."""
+    raw = text.strip().lower().replace(",", "").replace("_", "")
+    scale = {"k": 1_000, "m": 1_000_000}.get(raw[-1:], 1)
+    try:
+        value = int(float(raw.rstrip("km")) * scale)
+    except ValueError:
+        raise ValueError(f"not a token count: {text!r}") from None
+    low, high = COMPACT_AT_RANGE
+    if not low <= value <= high:
+        raise ValueError(f"must be between {_fmt(low)} and {_fmt(high)}")
+    return value
+
+
+def packaged_compact_at():
+    """The threshold baked into this install's defaults.json, as text, or None."""
+    try:
+        return str(json.loads((HOME / "defaults.json").read_text(encoding="utf-8"))["compact_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def compact_at():
+    """The env var, then the saved setting, then the package default, then COMPACT_AT."""
+    saved = state_dir() / "compact_at.txt"
+    candidates = [os.environ.get("TOKEN_DIET_COMPACT_AT")]
+    candidates.append(saved.read_text(encoding="utf-8") if saved.exists() else None)
+    candidates.append(packaged_compact_at())
+    for raw in filter(None, candidates):
+        try:
+            return parse_tokens(raw)
+        except ValueError:
+            continue
+    return COMPACT_AT
 
 
 def is_treated(session_id, assign=False):
@@ -461,7 +501,7 @@ def cmd_hook():
             # A resumed session already has one from its earlier prompts.
             treated = is_treated(session_id)
             context = context_size(event.get("transcript_path") or "")
-            fire = treated and event.get("source") in COMPACT_SOURCES and (context or 0) >= COMPACT_AT
+            fire = treated and event.get("source") in COMPACT_SOURCES and (context or 0) >= compact_at()
             log_session_start(event, context, fire)
             if fire:
                 print(
@@ -513,9 +553,18 @@ def _fmt(n):
 NUMBER_WORDS = {n: w for n, w in enumerate("zero one two three four five six seven eight nine ten".split())}
 
 
+#: Entrypoints Cowork runs Claude Code with: on the Mac before October 2026, then in the cloud.
+COWORK_ENTRYPOINTS = ("local-agent", "remote_cowork")
+#: Folders whose files Cowork offers the user for download, most preferred first.
+COWORK_OUTPUTS = (Path("/mnt/user-data/outputs"), Path("/mnt/attach/outputs"))
+
+
 def in_cowork():
-    # Cowork runs Claude Code with this entrypoint.
-    return os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "local-agent"
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT") in COWORK_ENTRYPOINTS
+
+
+def cowork_outputs():
+    return next((d for d in COWORK_OUTPUTS if d.is_dir()), Path.cwd())
 
 
 def _start_hint():
@@ -552,7 +601,7 @@ def render(rows, skipped=0):
         )
     out.append(
         f"\n  cache rd sums reads over every call; context is the live window now."
-        f"\n  Treated sessions compact on resume once context reaches {_fmt(COMPACT_AT)}."
+        f"\n  Treated sessions compact on resume once context reaches {_fmt(compact_at())}."
     )
     if any(r["arm"] == "treated" and not r.get("injected") for r in rows):
         out.append("\n  ! treated session where the directive never reached the model")
@@ -742,7 +791,7 @@ def cmd_status():
         mine = per.get(path, (Counter(), False, Counter()))[0]
         lines.append(f"  this session   context {_fmt(ctx)}   arm {arm}   ${mine['usd']:.2f} in window")
         if arm == "treated":
-            lines.append(f"                 compacts on resume at {_fmt(COMPACT_AT)}")
+            lines.append(f"                 compacts on resume at {_fmt(compact_at())}")
     tot = Counter()
     for agg, _, _ in per.values():
         tot.update(agg)
@@ -782,10 +831,51 @@ def cmd_mode(args):
     print(f"Token Diet mode is {MODE_HELP[mode()]}")
 
 
+def build_package(dest):
+    """Zip the plugin with the current threshold baked into defaults.json."""
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name in PACKAGE_PATHS:
+            root = HOME / name
+            files = [root] if root.is_file() else sorted(f for f in root.rglob("*") if f.is_file())
+            for f in files:
+                rel = f.relative_to(HOME)
+                if "__pycache__" in rel.parts or f.name == ".DS_Store" or f.name.endswith(".test.ts"):
+                    continue
+                zf.write(f, rel.as_posix())
+        zf.writestr("defaults.json", json.dumps({"compact_at": compact_at()}) + "\n")
+    return dest
+
+
+def cmd_package(args):
+    dest = Path(args[0] if args else "token-diet.plugin").resolve()
+    build_package(dest)
+    print(f"Built {dest} with compaction at {_fmt(compact_at())}. Install it in Cowork to replace the current plugin.")
+
+
+def cmd_compact_at(args):
+    if args:
+        try:
+            value = parse_tokens(args[0])
+        except ValueError as exc:
+            sys.exit(f"Token Diet: compaction threshold {exc}")
+        (state_dir() / "compact_at.txt").write_text(f"{value}\n", encoding="utf-8")
+    print(f"Token Diet compacts treated sessions on resume once context reaches {_fmt(compact_at())}.")
+    if os.environ.get("TOKEN_DIET_COMPACT_AT"):
+        print("TOKEN_DIET_COMPACT_AT is set and overrides the saved value.")
+    if args and in_cowork() and packaged_compact_at() != str(compact_at()):
+        # Cowork wipes saved state between sessions, so the setting must travel inside the plugin file.
+        cmd_package([str(cowork_outputs() / "token-diet.plugin")])
+        print("Until you install it, the new value applies to this session only.")
+
+
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "report"
     if which == "mode":
         cmd_mode(sys.argv[2:])
+    elif which == "compact-at":
+        cmd_compact_at(sys.argv[2:])
+    elif which == "package":
+        cmd_package(sys.argv[2:])
     elif which == "hook":
         cmd_hook()
     elif which == "status":
