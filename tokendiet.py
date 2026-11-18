@@ -173,12 +173,12 @@ def set_mode(value):
 
 
 def parse_tokens(text):
-    """'150k', '1.5m' or '150000' as a token count within COMPACT_AT_RANGE."""
+    """'150k', '0.5m' or '150,000' as a token count within COMPACT_AT_RANGE."""
     raw = text.strip().lower().replace(",", "").replace("_", "")
     scale = {"k": 1_000, "m": 1_000_000}.get(raw[-1:], 1)
     try:
         value = int(float(raw.rstrip("km")) * scale)
-    except ValueError:
+    except (ValueError, OverflowError):
         raise ValueError(f"not a token count: {text!r}") from None
     low, high = COMPACT_AT_RANGE
     if not low <= value <= high:
@@ -197,9 +197,11 @@ def packaged_compact_at():
 def compact_at():
     """The env var, then the saved setting, then the package default, then COMPACT_AT."""
     saved = state_dir() / "compact_at.txt"
-    candidates = [os.environ.get("TOKEN_DIET_COMPACT_AT")]
-    candidates.append(saved.read_text(encoding="utf-8") if saved.exists() else None)
-    candidates.append(packaged_compact_at())
+    candidates = (
+        os.environ.get("TOKEN_DIET_COMPACT_AT"),
+        saved.read_text(encoding="utf-8") if saved.exists() else None,
+        packaged_compact_at(),
+    )
     for raw in filter(None, candidates):
         try:
             return parse_tokens(raw)
@@ -831,8 +833,8 @@ def cmd_mode(args):
     print(f"Token Diet mode is {MODE_HELP[mode()]}")
 
 
-def build_package(dest):
-    """Zip the plugin with the current threshold baked into defaults.json."""
+def build_package(dest, threshold):
+    """Zip the plugin with the threshold baked into defaults.json."""
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
         for name in PACKAGE_PATHS:
             root = HOME / name
@@ -842,14 +844,14 @@ def build_package(dest):
                 if "__pycache__" in rel.parts or f.name == ".DS_Store" or f.name.endswith(".test.ts"):
                     continue
                 zf.write(f, rel.as_posix())
-        zf.writestr("defaults.json", json.dumps({"compact_at": compact_at()}) + "\n")
-    return dest
+        zf.writestr("defaults.json", json.dumps({"compact_at": threshold}) + "\n")
 
 
 def cmd_package(args):
     dest = Path(args[0] if args else "token-diet.plugin").resolve()
-    build_package(dest)
-    print(f"Built {dest} with compaction at {_fmt(compact_at())}. Install it in Cowork to replace the current plugin.")
+    threshold = compact_at()
+    build_package(dest, threshold)
+    print(f"Built {dest} with compaction at {_fmt(threshold)}. Install it in Cowork to replace the current plugin.")
 
 
 def cmd_compact_at(args):

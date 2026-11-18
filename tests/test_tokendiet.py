@@ -814,7 +814,7 @@ def test_parse_tokens_reads_suffixes_and_commas(text, want):
     assert td.parse_tokens(text) == want
 
 
-@pytest.mark.parametrize("text", ["abc", "5k", "2m", ""])
+@pytest.mark.parametrize("text", ["abc", "5k", "2m", "", "inf", "nan"])
 def test_parse_tokens_rejects_junk_and_out_of_range(text):
     with pytest.raises(ValueError):
         td.parse_tokens(text)
@@ -864,7 +864,8 @@ def test_resume_compacts_at_the_saved_threshold(monkeypatch, capsys):
 
 def test_package_bakes_the_threshold_into_the_plugin_file(tmp_path):
     td.cmd_compact_at(["150k"])
-    dest = td.build_package(tmp_path / "token-diet.plugin")
+    dest = tmp_path / "token-diet.plugin"
+    td.build_package(dest, td.compact_at())
     with zipfile.ZipFile(dest) as zf:
         names = set(zf.namelist())
         assert json.loads(zf.read("defaults.json")) == {"compact_at": 150_000}
