@@ -142,8 +142,10 @@ itself runs on the local machine and reads `~/.claude`.
   spends from that point counts.
 - 60% of new sessions are treated and 40% are control. Assignment balances toward that
   share rather than flipping a coin, because only a handful of sessions are long-lived.
-- Sessions with fewer than 6 prompts are hidden, because they say little about either
-  arm.
+- Sessions with fewer than 6 prompts are left out of the table, because they say little
+  about either arm. Their prompts still count toward savings per user.
+- Past 14 sessions, the table shows a fixed sample of 14 that keeps each arm's share. The
+  per-prompt figures and savings per user still use every session.
 - With few sessions, the differences are mostly noise. The report says so.
 - Cost is the API-equivalent figure at published rates, priced from each call's tokens.
   On a Pro or Max plan it is a yardstick, not a bill.

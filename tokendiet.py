@@ -15,6 +15,7 @@ import glob
 import hashlib
 import json
 import os
+import random
 import statistics
 import sys
 import zipfile
@@ -399,13 +400,13 @@ def scan():
     live a level deeper and are excluded by the glob.
     """
     if installed_at() is None:
-        return [], 0
+        return []
     cache_path = state_dir() / "cache.json"
     try:
         cache = json.loads(cache_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cache = {}
-    rows, fresh, skipped = [], {}, 0
+    rows, fresh = [], {}
     for path in sorted(PROJECTS.glob("*/*.jsonl")):
         try:
             stat = path.stat()
@@ -419,15 +420,12 @@ def scan():
             fresh[key] = hit
             if hit.get("rec"):
                 rows.append(hit["rec"])
-            else:
-                skipped += hit.get("skipped", 0)
             continue
         # Assignment is the gate, not the session's age. A long-lived session
         # assigned today is in the experiment; its offset already excludes
         # everything it spent beforehand, so when it first started is irrelevant.
         if not arm_of(path.stem):
-            fresh[key] = {"stamp": stamp, "rec": None, "skipped": 1}
-            skipped += 1
+            fresh[key] = {"stamp": stamp, "rec": None}
             continue
         try:
             rec = parse(path, path.stem, offset_of(path.stem))
@@ -440,14 +438,14 @@ def scan():
                 rec["ctx"] = context_size(str(path))
         except OSError:
             continue
-        fresh[key] = {"stamp": stamp, "rec": rec, "skipped": 0}
+        fresh[key] = {"stamp": stamp, "rec": rec}
         if rec:
             rows.append(rec)
     try:
         cache_path.write_text(json.dumps(fresh), encoding="utf-8")
     except OSError:
         pass
-    return rows, skipped
+    return rows
 
 
 def handoff_text(transcript_path, cwd=None):
@@ -549,12 +547,12 @@ def per_prompt(row):
 
 
 def cmd_report():
-    rows, skipped = scan()
+    rows = scan()
     notes = {
         "always": "\n\nMode is always: every session is treated, and no new sessions join the experiment.",
         "off": "\n\nMode is off: the hooks do nothing, and no new sessions join the experiment.",
     }
-    print(render(rows, skipped) + notes.get(mode(), ""))
+    print(render(rows) + notes.get(mode(), ""))
 
 
 def _fmt(n):
@@ -593,41 +591,55 @@ def _cost_per_prompt(rows):
     return statistics.mean(priced) if priced else None
 
 
-def _savings(arms, prompts):
-    """The cost row of the per-prompt table, and the monthly API-equivalent saving it implies
-    if every prompt in ``prompts``, across both arms and short sessions too, were treated."""
-    t, c = _cost_per_prompt(arms["treated"]), _cost_per_prompt(arms["control"])
-    if t is None or c is None:
-        return []
-    d = f"{(t / c - 1) * 100:+.0f}%" if c else "-"
+def _savings(t, c, prompts):
+    """The monthly API-equivalent saving if every prompt in ``prompts``, across both arms
+    and short sessions too, cost the treated rather than the control price."""
     days = max((datetime.now(timezone.utc) - installed_at()).total_seconds() / 86400, 1)
     rate = prompts / days
-    return [
-        f"  {'cost':<16}{f'${t:.2f}':>12}{f'${c:.2f}':>12}{d:>9}",
-        f"\n  Savings per user: about ${(c - t) * rate * DAYS_PER_MONTH:,.0f}/month API-equivalent,"
-        f"\n  if all {rate:.0f} prompts/day were treated at ${c - t:.2f} less each.",
-    ]
+    return (
+        f"  Savings per user: about ${(c - t) * rate * DAYS_PER_MONTH:,.0f}/month API-equivalent,"
+        f"\n  if all {rate:.0f} prompts/day were treated at ${c - t:.2f} less each.\n"
+    )
 
 
-def render(rows, skipped=0):
+TABLE_ROWS = 14
+
+
+def _sample(arms, n=TABLE_ROWS):
+    """A stable sample of at most ``n`` sessions, each arm keeping its share."""
+    total = sum(len(v) for v in arms.values())
+    if total <= n:
+        return [r for v in arms.values() for r in v]
+    picked = []
+    for group in arms.values():
+        k = min(len(group), max(1, round(n * len(group) / total))) if group else 0
+        ordered = sorted(group, key=lambda r: r["sid"])
+        # Fixed seed so the table is stable between runs; not security-relevant.
+        picked += random.Random(0).sample(ordered, k)  # nosec B311
+    return picked[:n]
+
+
+def render(rows):
     text, version = directive()
     if installed_at() is None:
         return "Token Diet — not started yet. Open a new Claude Code session to begin."
-    tail = f"\n\n{skipped} session(s) are not in the experiment (never assigned an arm)." if skipped else ""
     all_prompts = sum(r.get("prompts") or 0 for r in rows)
-    small = [r for r in rows if (r.get("prompts") or 0) < MIN_PROMPTS]
     rows = [r for r in rows if (r.get("prompts") or 0) >= MIN_PROMPTS]
-    if small:
-        tail = f"\n\n{len(small)} session(s) hidden: fewer than {MIN_PROMPTS} prompts since assignment." + tail
     if not rows:
-        return "Token Diet — no sessions measured yet. " + _start_hint() + tail
+        return "Token Diet — no sessions measured yet. " + _start_hint()
 
+    arms = {a: [r for r in rows if r["arm"] == a] for a in ("treated", "control")}
+    unit = {a: _cost_per_prompt(arms[a]) for a in arms}
+    priced = unit["treated"] is not None and bool(unit["control"])
     out = [f"Token Diet — {len(rows)} session(s), directive d:{version}\n"]
+    if priced:
+        out.append(_savings(unit["treated"], unit["control"], all_prompts))
     out.append(
         f"  {'session':<9}{'arm':<9}{'prompts':>8}{'output':>9}{'cache rd':>10}{'cache cr':>10}"
         f"{'context':>9}{'comp':>6}{'cost':>9}"
     )
-    for r in sorted(rows, key=lambda r: (r["arm"], -(r.get("prompts") or 0))):
+    shown = _sample(arms)
+    for r in sorted(shown, key=lambda r: (r["arm"], -(r.get("prompts") or 0))):
         spent = r.get("priced_usd") or r.get("cost_usd")
         cost = f"${spent:.2f}" if spent else "-"
         flag = "" if r["arm"] == "control" or r.get("injected") else " !"
@@ -636,6 +648,8 @@ def render(rows, skipped=0):
             f"{_fmt(r['rd']):>10}{_fmt(r['cre']):>10}{_fmt(r.get('ctx') or 0):>9}"
             f"{r.get('compactions') or 0:>6}{cost:>9}{flag}"
         )
+    if len(shown) < len(rows):
+        out.append(f"\n  Showing a sample of {len(shown)} of {len(rows)} sessions; the figures use all of them.")
     out.append(
         f"\n  cache rd sums reads over every call; context is the live window now."
         f"\n  Treated sessions compact on resume once context reaches {_fmt(compact_at())}."
@@ -643,7 +657,6 @@ def render(rows, skipped=0):
     if any(r["arm"] == "treated" and not r.get("injected") for r in rows):
         out.append("\n  ! treated session where the directive never reached the model")
 
-    arms = {a: [r for r in rows if r["arm"] == a] for a in ("treated", "control")}
     if all(arms.values()):
         out.append(f"\n  {'per prompt':<16}{'treated':>12}{'control':>12}{'diff':>9}")
         for key, label in (("out", "output"), ("rd", "cache read"), ("cre", "cache creation")):
@@ -651,7 +664,9 @@ def render(rows, skipped=0):
             c = statistics.mean(per_prompt(r)[key] for r in arms["control"])
             d = f"{(t / c - 1) * 100:+.0f}%" if c else "-"
             out.append(f"  {label:<16}{_fmt(t):>12}{_fmt(c):>12}{d:>9}")
-        out.extend(_savings(arms, all_prompts))
+        if priced:
+            t, c = unit["treated"], unit["control"]
+            out.append(f"  {'cost':<16}{f'${t:.2f}':>12}{f'${c:.2f}':>12}{(t / c - 1) * 100:>+8.0f}%")
         out.append(
             f"\n  {len(arms['treated'])} treated vs {len(arms['control'])} control session(s)."
             " Few sessions means these\n  differences are mostly noise; they firm up as sessions accumulate."
@@ -659,7 +674,7 @@ def render(rows, skipped=0):
     else:
         missing = "control" if not arms["control"] else "treated"
         out.append(f"\n  No {missing} sessions yet, so there is nothing to compare against.")
-    return "\n".join(out) + tail
+    return "\n".join(out)
 
 
 def tail_records(path, since, step=4_000_000):

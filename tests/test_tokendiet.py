@@ -249,7 +249,7 @@ def test_parse_reports_no_arm_for_an_unassigned_session(tmp_path):
 def test_scan_drops_sessions_that_were_never_assigned(tmp_path):
     install()
     session_file(tmp_path, "unassigned-sess", [assistant(10, sid="unassigned-sess", mid="a")])
-    assert td.scan()[0] == []
+    assert td.scan() == []
 
 
 def test_parse_totals_every_token_class(tmp_path):
@@ -332,7 +332,7 @@ def test_cost_is_measured_from_the_assignment_baseline(tmp_path):
     with open(f, "a", encoding="utf-8") as fh:
         fh.write("\n" + json.dumps(assistant(5, sid="sess", mid="new")))
         fh.write("\n" + json.dumps({"type": "cost-state", "totalCostUSD": 100.25, "hasUnknownModelCost": False}))
-    found, _ = td.scan()
+    found = td.scan()
     assert found[0]["cost_usd"] == pytest.approx(0.25)  # not 100.25
 
 
@@ -379,23 +379,23 @@ def test_scan_includes_an_old_session_once_it_is_assigned(tmp_path):
     old = datetime.now(timezone.utc) - timedelta(days=3)
     td.assign_arm("older")
     session_file(tmp_path, "older", [assistant(10, sid="older", mid="a")], when=old)
-    found, skipped = td.scan()
-    assert skipped == 0 and found[0]["out"] == 10
+    found = td.scan()
+    assert found[0]["out"] == 10
 
 
 def test_scan_excludes_a_session_of_unknown_age(tmp_path):
     # Fail closed: no timestamp means we cannot prove it is post-install.
     install()
     transcript(tmp_path / "projects" / "proj" / "s.jsonl", [{"type": "last-prompt"}, assistant(10, sid="s", mid="a")])
-    assert td.scan() == ([], 1)
+    assert td.scan() == []
 
 
 def test_scan_measures_a_live_session(tmp_path):
     install()
     td.assign_arm("sess")  # assigned before it has content
     session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
-    found, skipped = td.scan()
-    assert skipped == 0 and found[0]["out"] == 10
+    found = td.scan()
+    assert found[0]["out"] == 10
 
 
 def test_only_tokens_after_assignment_are_counted(tmp_path):
@@ -406,7 +406,7 @@ def test_only_tokens_after_assignment_are_counted(tmp_path):
     td.assign_arm("sess")  # baseline taken here, after the expensive turn
     with open(f, "a", encoding="utf-8") as fh:
         fh.write("\n" + json.dumps(assistant(10, sid="sess", mid="new")))
-    found, _ = td.scan()
+    found = td.scan()
     assert found[0]["out"] == 10  # not 10009
 
 
@@ -420,9 +420,9 @@ def test_scan_caches_unchanged_files(tmp_path, monkeypatch):
     install()
     td.assign_arm("sess")
     session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
-    assert len(td.scan()[0]) == 1
+    assert len(td.scan()) == 1
     monkeypatch.setattr(td, "parse", lambda *a, **k: pytest.fail("re-parsed a cached file"))
-    assert len(td.scan()[0]) == 1
+    assert len(td.scan()) == 1
 
 
 def test_scan_skips_subagent_transcripts(tmp_path):
@@ -430,7 +430,7 @@ def test_scan_skips_subagent_transcripts(tmp_path):
     td.assign_arm("sess")
     session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a")])
     transcript(tmp_path / "projects" / "proj" / "sess" / "subagents" / "a.jsonl", [assistant(999, sid="sess", mid="z")])
-    assert len(td.scan()[0]) == 1
+    assert len(td.scan()) == 1
 
 
 def test_scan_stores_no_paths(tmp_path):
@@ -473,20 +473,20 @@ def test_scan_records_live_context(tmp_path):
     install()
     td.assign_arm("sess")
     session_file(tmp_path, "sess", [assistant(10, sid="sess", mid="a", rd=900, cre=100)])
-    assert td.scan()[0][0]["ctx"] == 1000
+    assert td.scan()[0]["ctx"] == 1000
 
 
 def test_report_hides_sessions_with_few_prompts():
     install()
     out = td.render([row("treated", prompts=3), row("treated"), row("control")])
-    assert "1 session(s) hidden" in out
+    assert "hidden" not in out
     assert "2 session(s)" in out.splitlines()[0]
 
 
 def test_report_with_only_small_sessions_says_so():
     install()
     out = td.render([row("treated", prompts=1)])
-    assert "no sessions measured yet" in out and "hidden" in out
+    assert "no sessions measured yet" in out
 
 
 def test_report_compares_arms_once_both_exist():
@@ -503,7 +503,7 @@ def test_report_estimates_the_daily_saving():
     assert "-60%" in out
     # Under a day since install counts as one day. All 22 prompts, the short session's
     # included, at $0.30 less each: $6.60/day, $198 over 30 days.
-    assert "Savings per user: about $198/month" in out
+    assert "Savings per user: about $198/month" in out.splitlines()[2]
 
 
 def test_report_omits_the_saving_without_priced_sessions():
@@ -538,11 +538,6 @@ def test_report_flags_a_treated_session_the_directive_missed():
 def test_report_warns_that_few_sessions_are_noisy():
     install()
     assert "mostly noise" in td.render([row("treated"), row("control")])
-
-
-def test_report_mentions_excluded_pre_install_sessions():
-    install()
-    assert "not in the experiment" in td.render([], skipped=3)
 
 
 # --- status ---
@@ -931,3 +926,30 @@ def test_compact_at_in_cowork_skips_the_build_when_the_install_already_has_the_v
     td.cmd_compact_at(["150k"])
     assert "Install it" not in capsys.readouterr().out
     assert not (tmp_path / "token-diet.plugin").exists()
+
+
+def _many(treated, control):
+    rows = [row("treated") for _ in range(treated)] + [row("control") for _ in range(control)]
+    return [{**r, "sid": f"s{i:02d}"} for i, r in enumerate(rows)]
+
+
+def table_lines(out):
+    return [ln for ln in out.splitlines() if ln.startswith("  s") and ("treated" in ln or "control" in ln)]
+
+
+def test_report_samples_the_table_down_to_fourteen_sessions_keeping_each_arms_share():
+    install()
+    out = td.render(_many(20, 10))
+    shown = table_lines(out)
+    assert len(shown) == td.TABLE_ROWS
+    assert sum("treated" in ln for ln in shown) == 9
+    assert "Showing a sample of 14 of 30 sessions" in out
+    assert "30 session(s)" in out
+    assert td.render(_many(20, 10)) == out
+
+
+def test_report_shows_every_session_up_to_fourteen():
+    install()
+    out = td.render(_many(9, 5))
+    assert len(table_lines(out)) == 14
+    assert "sample" not in out
