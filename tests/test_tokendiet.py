@@ -35,9 +35,10 @@ def pick(want):
     raise AssertionError("no session landed in " + want)
 
 
-def row(arm, prompts=10, out=1000, rd=50000, cre=5000, injected=True, model="m1", cost=1.0):
+def row(arm, prompts=10, out=1000, rd=50000, cre=5000, injected=True, model="m1", cost=1.0, priced=None):
     return {
-        "v": 4,
+        "v": td.ROW_VERSION,
+        "priced_usd": priced,
         "sid": "x",
         "arm": arm,
         "injected": injected,
@@ -493,6 +494,34 @@ def test_report_compares_arms_once_both_exist():
     out = td.render([row("treated", out=800), row("control", out=1000)])
     assert "per prompt" in out
     assert "-20%" in out
+
+
+def test_report_estimates_the_daily_saving():
+    install()
+    rows = [row("treated", prompts=10, priced=2.0), row("control", prompts=10, priced=5.0), row("control", prompts=2)]
+    out = td.render(rows)
+    assert "-60%" in out
+    # Under a day since install counts as one day. All 22 prompts, the short session's
+    # included, at $0.30 less each: $6.60/day, $198 over 30 days.
+    assert "Savings per user: about $198/month" in out
+
+
+def test_report_omits_the_saving_without_priced_sessions():
+    install()
+    assert "Savings" not in td.render([row("treated"), row("control")])
+
+
+def test_parse_prices_each_call_and_ignores_synthetic_messages(tmp_path):
+    p = transcript(
+        tmp_path / "s.jsonl",
+        [assistant(1_000_000, mid="a", model="claude-opus-5-5"), assistant(5, mid="b", model=td.SYNTHETIC)],
+    )
+    assert td.parse(p, "abc")["priced_usd"] == pytest.approx(20)
+
+
+def test_parse_leaves_cost_unpriced_when_a_model_is_unknown(tmp_path):
+    p = transcript(tmp_path / "s.jsonl", [assistant(10, mid="a", model="mystery")])
+    assert td.parse(p, "abc")["priced_usd"] is None
 
 
 def test_report_says_when_one_arm_is_missing():

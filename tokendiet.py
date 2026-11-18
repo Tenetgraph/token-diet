@@ -319,12 +319,17 @@ def log_session_start(event, context, compacted):
         fh.write(json.dumps(row) + "\n")
 
 
+#: Bumped when parse() adds a field, so cached rows are re-parsed.
+ROW_VERSION = 5
+
+
 def parse(transcript_path, session_id, offset=0):
     """Totals for one session, counting only from ``offset`` onward. Assistant records are deduplicated on message id:
     real transcripts repeat roughly 40% of them, which would inflate every count.
     """
     tot = {"inp": 0, "cre": 0, "rd": 0, "out": 0}
     models, cost, unknown, prompts, compactions, injected = Counter(), None, False, 0, 0, False
+    priced = 0.0
     seen = set()
     with open(transcript_path, encoding="utf-8", errors="replace") as fh:
         if offset:
@@ -361,7 +366,10 @@ def parse(transcript_path, session_id, offset=0):
                     continue
                 if mid:
                     seen.add(mid)
-                u = (msg.get("usage") or {}).get
+                usage = msg.get("usage") or {}
+                u = usage.get
+                call = 0.0 if msg.get("model") == SYNTHETIC else price_of(msg.get("model"), usage)
+                priced = None if priced is None or call is None else priced + call
                 tot["inp"] += u("input_tokens") or 0
                 tot["cre"] += u("cache_creation_input_tokens") or 0
                 tot["rd"] += u("cache_read_input_tokens") or 0
@@ -371,7 +379,7 @@ def parse(transcript_path, session_id, offset=0):
     if not any(tot.values()):
         return None
     return {
-        "v": 4,
+        "v": ROW_VERSION,
         "sid": sid_hash(session_id),
         "arm": arm_of(session_id),
         "injected": injected,
@@ -379,6 +387,7 @@ def parse(transcript_path, session_id, offset=0):
         "prompts": prompts,
         "compactions": compactions,
         "cost_usd": None if unknown else cost,
+        "priced_usd": priced,
         **tot,
     }
 
@@ -404,7 +413,7 @@ def scan():
             continue
         # Hashed so the cache never stores a path, which would leak project names.
         key = hashlib.sha256(str(path).encode()).hexdigest()[:16]
-        stamp = [stat.st_size, int(stat.st_mtime)]
+        stamp = [stat.st_size, int(stat.st_mtime), ROW_VERSION]
         hit = cache.get(key)
         if hit and hit.get("stamp") == stamp:
             fresh[key] = hit
@@ -576,11 +585,36 @@ def _start_hint():
     return "Open a new Claude Code session."
 
 
+DAYS_PER_MONTH = 30
+
+
+def _cost_per_prompt(rows):
+    priced = [r["priced_usd"] / max(r.get("prompts") or 0, 1) for r in rows if r.get("priced_usd") is not None]
+    return statistics.mean(priced) if priced else None
+
+
+def _savings(arms, prompts):
+    """The cost row of the per-prompt table, and the monthly API-equivalent saving it implies
+    if every prompt in ``prompts``, across both arms and short sessions too, were treated."""
+    t, c = _cost_per_prompt(arms["treated"]), _cost_per_prompt(arms["control"])
+    if t is None or c is None:
+        return []
+    d = f"{(t / c - 1) * 100:+.0f}%" if c else "-"
+    days = max((datetime.now(timezone.utc) - installed_at()).total_seconds() / 86400, 1)
+    rate = prompts / days
+    return [
+        f"  {'cost':<16}{f'${t:.2f}':>12}{f'${c:.2f}':>12}{d:>9}",
+        f"\n  Savings per user: about ${(c - t) * rate * DAYS_PER_MONTH:,.0f}/month API-equivalent,"
+        f"\n  if all {rate:.0f} prompts/day were treated at ${c - t:.2f} less each.",
+    ]
+
+
 def render(rows, skipped=0):
     text, version = directive()
     if installed_at() is None:
         return "Token Diet — not started yet. Open a new Claude Code session to begin."
     tail = f"\n\n{skipped} session(s) are not in the experiment (never assigned an arm)." if skipped else ""
+    all_prompts = sum(r.get("prompts") or 0 for r in rows)
     small = [r for r in rows if (r.get("prompts") or 0) < MIN_PROMPTS]
     rows = [r for r in rows if (r.get("prompts") or 0) >= MIN_PROMPTS]
     if small:
@@ -594,7 +628,8 @@ def render(rows, skipped=0):
         f"{'context':>9}{'comp':>6}{'cost':>9}"
     )
     for r in sorted(rows, key=lambda r: (r["arm"], -(r.get("prompts") or 0))):
-        cost = f"${r['cost_usd']:.2f}" if r.get("cost_usd") else "-"
+        spent = r.get("priced_usd") or r.get("cost_usd")
+        cost = f"${spent:.2f}" if spent else "-"
         flag = "" if r["arm"] == "control" or r.get("injected") else " !"
         out.append(
             f"  {r['sid']:<9}{r['arm']:<9}{r.get('prompts') or 0:>8}{_fmt(r['out']):>9}"
@@ -616,6 +651,7 @@ def render(rows, skipped=0):
             c = statistics.mean(per_prompt(r)[key] for r in arms["control"])
             d = f"{(t / c - 1) * 100:+.0f}%" if c else "-"
             out.append(f"  {label:<16}{_fmt(t):>12}{_fmt(c):>12}{d:>9}")
+        out.extend(_savings(arms, all_prompts))
         out.append(
             f"\n  {len(arms['treated'])} treated vs {len(arms['control'])} control session(s)."
             " Few sessions means these\n  differences are mostly noise; they firm up as sessions accumulate."
@@ -663,7 +699,11 @@ PRICES = {
     "claude-opus-4": (5, 6.25, 10, 0.50, 25),
     "claude-sonnet-5-5": (2, 2.5, 4, 0.10, 10),
     "claude-sonnet-5": (2, 2.5, 4, 0.20, 10),
+    "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50),  # prompts up to 100k; dearer above
+    "claude-haiku-4-5": (1, 1.25, 2, 0.10, 5),
 }
+#: Claude Code's placeholder for messages it wrote itself, which no model billed.
+SYNTHETIC = "<synthetic>"
 
 
 def price_of(model, usage):

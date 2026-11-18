@@ -145,8 +145,12 @@ itself runs on the local machine and reads `~/.claude`.
 - Sessions with fewer than 6 prompts are hidden, because they say little about either
   arm.
 - With few sessions, the differences are mostly noise. The report says so.
-- Cost is the API-equivalent figure at published rates. On a Pro or Max plan it is a
-  yardstick, not a bill.
+- Cost is the API-equivalent figure at published rates, priced from each call's tokens.
+  On a Pro or Max plan it is a yardstick, not a bill.
+- Savings per user is the per-prompt cost difference between control and treated, times
+  the prompts per day since install in every session in the experiment, short ones
+  included, over 30 days. It assumes every session were treated, and carries the same
+  noise as the per-prompt figures.
 
 ### Status
 
