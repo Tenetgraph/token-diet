@@ -3,7 +3,7 @@ description: Switch between the treated-versus-control experiment and treating e
 argument-hint: "[experiment|always|off]"
 ---
 
-Run this and print its output verbatim:
+Run this and print its output verbatim inside a fenced code block, so its columns stay aligned:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/tokendiet.py" mode $ARGUMENTS

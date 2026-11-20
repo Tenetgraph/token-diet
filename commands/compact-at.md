@@ -3,7 +3,7 @@ description: Show or set the context size at which treated sessions compact on r
 argument-hint: "[150k]"
 ---
 
-Run this and print its output verbatim:
+Run this and print its output verbatim inside a fenced code block, so its columns stay aligned:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/tokendiet.py" compact-at $ARGUMENTS
