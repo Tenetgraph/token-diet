@@ -707,17 +707,26 @@ def tail_records(path, since, step=4_000_000):
 
 #: USD per million tokens: input, 5-minute cache write, 1-hour cache write,
 #: cache read, output. From platform.claude.com/docs/en/about-claude/pricing,
-#: Nov 2026. Matched by prefix, longest first; a "[1m]" suffix is ignored because
+#: Dec 2026. Matched by prefix, longest first; a "[1m]" suffix is ignored because
 #: these models include the 1M window at standard pricing.
 PRICES = {
+    "claude-fable-5-2": (8, 10, 16, 0.20, 40),
+    "claude-fable-5-1": (10, 12.5, 20, 0.25, 50),
+    "claude-fable-5": (10, 12.5, 20, 1, 50),
     "claude-opus-5-5": (4, 5, 8, 0.20, 20),
     "claude-opus-5": (5, 6.25, 10, 0.50, 25),
     "claude-opus-4": (5, 6.25, 10, 0.50, 25),
+    "claude-opus-4-1": (15, 18.75, 30, 1.50, 75),
+    "claude-opus-4-2": (15, 18.75, 30, 1.50, 75),  # Opus 4, dated claude-opus-4-2025…
     "claude-sonnet-5-5": (2, 2.5, 4, 0.10, 10),
     "claude-sonnet-5": (2, 2.5, 4, 0.20, 10),
-    "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50),  # prompts up to 100k; dearer above
+    "claude-sonnet-4": (3, 3.75, 6, 0.30, 15),
+    "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50),
     "claude-haiku-4-5": (1, 1.25, 2, 0.10, 5),
 }
+#: Models billed at a higher rate when a call's prompt, cache reads and writes
+#: included, exceeds the given size: (size, rates in PRICES order).
+LONG_PROMPT_PRICES = {"claude-haiku-5-5": (100_000, (0.50, 0.625, 1, 0.05, 2.50))}
 #: Claude Code's placeholder for messages it wrote itself, which no model billed.
 SYNTHETIC = "<synthetic>"
 
@@ -733,6 +742,9 @@ def price_of(model, usage):
     w1h = split.get("ephemeral_1h_input_tokens") or 0
     w5m = (u("cache_creation_input_tokens") or 0) - w1h
     tokens = (u("input_tokens") or 0, w5m, w1h, u("cache_read_input_tokens") or 0, u("output_tokens") or 0)
+    long = next((v for k, v in LONG_PROMPT_PRICES.items() if name.startswith(k)), None)
+    if long and sum(tokens[:4]) > long[0]:
+        rate = long[1]
     return sum(n * r for n, r in zip(tokens, rate)) / 1e6
 
 
