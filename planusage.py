@@ -117,13 +117,21 @@ def fetch_any():
     """The endpoint first, because it is fast and covers every plan; the status line probe after."""
     REASONS.clear()
     secret = access_token()
-    if not secret:
+    if not secret and _surely_signed_out():
         # The probe runs the claude CLI, which reports rate limits only when signed in to a
         # claude.ai plan, and that login is the token just found missing. Skip its 60s wait.
         if os.environ.get("CLAUDE_CODE_DESKTOP_APP_VERSION"):
             _fail("the Claude desktop app signs its own sessions in, so plan usage needs that separate CLI login")
         return None
     return fetch_api(token=lambda: secret) or fetch()
+
+
+def _surely_signed_out():
+    """True only when the CLI can have no login that access_token missed: an env token, another
+    config dir, or a Keychain read that timed out all leave the probe worth running."""
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("CLAUDE_CONFIG_DIR"):
+        return False
+    return NOT_SIGNED_IN in REASONS
 
 
 def fetch(claude="claude", timeout=TIMEOUT_S):
