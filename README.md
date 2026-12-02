@@ -1,16 +1,15 @@
 # Token Diet
 
-A Claude plugin that cuts token spend and measures whether the cut was real. It is intentionally very simple and requires you to configure nothing. The default mode, "experiment", runs an experiment where only some sessions get the token-saving commands. This allows you to see token savings after you run somewhere between 8 and 10 sessions. Once you are convinced, change the mode to "always" to apply the token-savings to all future sessions.
+A Claude plugin that cuts token spend and measures whether the cut was real. It is intentionally very simple and requires you to configure nothing. The default mode, "experiment", runs an experiment where only some sessions get the token-saving commands. This allows you to see token savings after you run somewhere between 8 and 10 sessions. Once you are convinced, change the mode to "always" to apply the token-savings to all future sessions. Note that the Cowork version does not split into experiment and control. This only applies to the Claude Code CLI or an IDE environment.
 
 - Treated sessions get a short conciseness directive on every prompt, and are compacted
-  when resumed with a large context.
+when resumed with a large context.
 - Control sessions get neither.
 - `/token-diet` compares the two arms on your own sessions.
 
 ## Install
 
-Requires `python3` on the `PATH` that Claude Code runs hooks with. macOS and most Linux
-distributions include it. There are no other dependencies.
+Requires `python3` on the `PATH` that Claude Code runs hooks with. macOS and most Linux distributions include it. There are no other dependencies.
 
 Run these inside Claude Code:
 
@@ -19,7 +18,7 @@ Run these inside Claude Code:
 /plugin install token-diet@token-diet
 ```
 
-Then start a new session. The hooks load at session start, so sessions that are
+Then start a new session. It loads at session start, so sessions that are
 already open stay unchanged.
 
 The plugin installs into `~/.claude`, so installing it once enables it in every
@@ -41,8 +40,7 @@ plugin runs always-on, and token savings cannot be compared between sessions.
 
 #### Install
 
-1. In a clone of this repository on the Mac, build the plugin file:
-
+1. In a clone of this repository on the Mac, build the plugin file in Terminal:
    ```
    git pull
    python3 tokendiet.py package
@@ -62,8 +60,7 @@ If no card appears, use **Customize → Plugins**: remove the current token-diet
 
 #### Change the compaction threshold
 
-Cowork forgets saved settings between sessions, so the threshold has to travel inside the
-plugin file.
+The default compaction threshold is 200k tokens. Cowork forgets saved settings between sessions, so the threshold has to travel inside the plugin file. To change the threshold do the following:
 
 1. In any Cowork session, run `/token-diet:compact-at 150k`, with the value you want
    between 10k and 1M.
@@ -75,26 +72,23 @@ plugin file.
 
 #### Update
 
-1. Build and install the new version as in Install. A new version comes with the default
-   200k.
-2. If a custom threshold is in use, run `/token-diet:compact-at` with it again in a new
-   session and install the card it offers.
+Build and install the new version as described in the "Install" directions above. A new version comes with the default 200k.
 
-Building on a Mac where `/token-diet:compact-at` was set in Claude Code bakes that value into
-the file instead, so step 2 is not needed there.
+If a custom threshold is in use, run `/token-diet:compact-at` with it again in a new session and install the card it offers.
+
+Building on a Mac where `/token-diet:compact-at` was set in Claude Code bakes that value into the file instead, so the threshold does not need to be set again.
 
 #### What differs in Cowork
 
 - Cowork stores its transcripts and the plugin's state inside its own environment, in
-  `/root/.claude`, not in `~/.claude` on the Mac. Run `/token-diet:token-diet` and
-  `/token-diet:status` inside Cowork to see the current session.
+`/root/.claude`, not in `~/.claude` on the Mac. Run `/token-diet:token-diet` and
+`/token-diet:status` inside Cowork to see the current session.
 - `/token-diet:status` links to claude.ai's usage page instead of showing plan usage,
-  because Cowork holds the login.
+because Cowork holds the login.
 
 ## Where it works
 
-The plugin needs Claude Code's hooks and plugin commands. It works anywhere Claude Code
-itself runs on the local machine and reads `~/.claude`.
+The plugin needs Claude Code's hooks and plugin commands. It works anywhere Claude Code itself runs on the local machine and reads `~/.claude`.
 
 | Environment | Works | Notes |
 |---|---|---|
@@ -106,12 +100,6 @@ itself runs on the local machine and reads `~/.claude`.
 | Claude Cowork (Claude Desktop) | Yes | Installed from a `.plugin` file, with its own state and report. See [Claude Cowork](#claude-cowork) |
 | Claude Code on the web (claude.ai/code) | No | Sessions run on a remote machine without the local `~/.claude` |
 | Claude Desktop chat mode | No | It has no hooks. [`desktop/`](desktop/README.md) has a paste-in version of the directive |
-
-- A GUI app launched from the Dock may run hooks with a shorter `PATH` than a terminal.
-  If `python3` resolves only in the terminal, start the app from the terminal, or link
-  `python3` into `/usr/bin` or `/usr/local/bin`.
-- Sessions from every local environment land in the same experiment, because each one
-  writes its transcripts to `~/.claude/projects`. Cowork is the exception.
 
 ## Commands
 
@@ -139,28 +127,27 @@ itself runs on the local machine and reads `~/.claude`.
 ### The report
 
 - A session joins the experiment on its first prompt after install, and only what it
-  spends from that point counts.
+spends from that point counts.
 - 60% of new sessions are treated and 40% are control. Assignment balances toward that
-  share rather than flipping a coin, because only a handful of sessions are long-lived.
+share rather than flipping a coin, because only a handful of sessions are long-lived.
 - Sessions with fewer than 6 prompts are left out of the table, because they say little
-  about either arm. Their prompts still count toward savings per user.
+about either arm. Their prompts still count toward savings per user.
 - Past 14 sessions, the table shows a fixed sample of 14 that keeps each arm's share. The
-  per-prompt figures and savings per user still use every session.
-- With few sessions, the differences are mostly noise. The report says so.
+per-prompt figures and savings per user still use every session.
 - Cost is the API-equivalent figure at published rates, priced from each call's tokens.
-  On a Pro or Max plan it is a yardstick, not a bill.
+On a Pro or Max plan it is a yardstick, not a bill.
 - Savings per user is the per-prompt cost difference between control and treated, times
-  the prompts per day since install in every session in the experiment, short ones
-  included, over 30 days. It assumes every session were treated, and carries the same
-  noise as the per-prompt figures.
+the prompts per day since install in every session in the experiment, short ones
+included, over 30 days. It assumes every session was treated, and carries the same
+noise as the per-prompt figures.
 
 ### Status
 
 - Plan usage comes from Anthropic's usage endpoint, called with Claude Code's own login.
-  The endpoint is undocumented and can change. It answers for every plan, Team included.
+The endpoint is undocumented and can change. It answers for every plan, Team included.
 - If the endpoint cannot answer, plan usage comes from a short interactive `claude`
-  session that sends one tiny prompt. That works only on Pro, Max and Ultra plans, and
-  needs the `claude` CLI on `PATH`.
+session that sends one tiny prompt. That works only on Pro, Max and Ultra plans, and
+needs the `claude` CLI on `PATH`.
 - The result is cached for five minutes. Set `TOKEN_DIET_NO_PLAN=1` to skip it.
 - Cowork holds the login itself, so its status links to claude.ai's usage page instead.
 
@@ -178,22 +165,15 @@ These run from the hooks, with no command.
 
 ## Privacy
 
-Local, except for plan usage. The only thing the plugin sends off the machine is the
-plan usage request: Claude Code's login token goes to `api.anthropic.com`, the same
-service Claude Code already sends it to. Nothing about sessions goes with it.
+Local, except for plan usage. The only thing the plugin sends off the machine is the plan usage request: Claude Code's login token goes to `api.anthropic.com`, the same service Claude Code already sends it to. Nothing about sessions goes with it.
 
 - State lives in `~/.claude/token-diet/`.
-- Session ids are SHA-256 hashed before storage. The report records only counts, with
-  no prompts, file contents, file paths or project names.
-- The compaction handoff is the exception. It writes the last few prompts and edited
-  file paths to `~/.claude/token-diet/handoff/` just before compaction and deletes the
-  file once the compacted session has read it.
+- Session ids are SHA-256 hashed before storage. The report records only counts, with no prompts, file contents, file paths or project names.
+- Compaction writes the last few prompts and edited file paths to `~/.claude/token-diet/handoff/` just before compaction and deletes the file once the compacted session has read it.
 
 ## Uninstall
 
-To pause it without uninstalling, run `/token-diet:mode off`. To remove it, disable or
-remove the plugin from the `/plugin` menu. To delete its data and reset the
-experiment:
+To pause it without uninstalling, run `/token-diet:mode off`. To remove it, disable or remove the plugin from the `/plugin` menu. To delete its data and reset the experiment:
 
 ```
 rm -rf ~/.claude/token-diet
