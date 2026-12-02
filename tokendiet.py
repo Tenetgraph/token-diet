@@ -527,8 +527,9 @@ def cmd_hook():
             if nudge:
                 parts.append(
                     f"Token Diet: this session's context is {_fmt(nudge)} tokens, and every call re-reads all of"
-                    f' it. Start your reply with one line telling the user: "Context is {_fmt(nudge)} — running'
-                    f' /compact now would cut cost." Then answer normally.'
+                    f' it. Start your reply with one line telling the user: "Token Diet: context is {_fmt(nudge)} —'
+                    f' running /compact now would cut cost." Keep the "Token Diet:" prefix so the user knows'
+                    f" which plugin is recommending it. Then answer normally."
                 )
             if not parts:
                 return

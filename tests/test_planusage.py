@@ -1,6 +1,7 @@
 import json
 import sys
 import time
+import urllib.error
 
 import planusage as pu
 
@@ -163,8 +164,60 @@ def test_access_token_is_none_without_credentials(tmp_path, monkeypatch):
 
 
 def test_fetch_any_prefers_the_endpoint_and_falls_back_to_the_probe(monkeypatch):
-    monkeypatch.setattr(pu, "fetch_api", lambda: {"five_hour": {"used_percentage": 1}})
+    monkeypatch.setattr(pu, "access_token", lambda: "tok")
+    monkeypatch.setattr(pu, "fetch_api", lambda token: {"five_hour": {"used_percentage": 1}})
     monkeypatch.setattr(pu, "fetch", lambda: LIMITS)
     assert pu.fetch_any() == {"five_hour": {"used_percentage": 1}}
-    monkeypatch.setattr(pu, "fetch_api", lambda: None)
+    monkeypatch.setattr(pu, "fetch_api", lambda token: None)
     assert pu.fetch_any() == LIMITS
+
+
+def test_fetch_any_skips_the_probe_without_a_login(monkeypatch):
+    def never():
+        raise AssertionError("probe ran without a login")
+
+    monkeypatch.setattr(pu, "access_token", lambda: pu._fail(pu.NOT_SIGNED_IN))
+    monkeypatch.setattr(pu, "fetch", never)
+    monkeypatch.setenv("CLAUDE_CODE_DESKTOP_APP_VERSION", "1.0")
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    assert pu.fetch_any() is None
+    line = pu.describe(None)
+    assert "/login" in line and "desktop app" in line
+
+
+def test_fetch_any_runs_the_probe_when_a_login_may_exist_elsewhere(monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(pu, "fetch", lambda: LIMITS)
+    monkeypatch.setattr(pu, "access_token", lambda: pu._fail("Keychain read timed out"))
+    assert pu.fetch_any() == LIMITS
+    monkeypatch.setattr(pu, "access_token", lambda: pu._fail(pu.NOT_SIGNED_IN))
+    for var in ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"):
+        monkeypatch.setenv(var, "x")
+        assert pu.fetch_any() == LIMITS
+        monkeypatch.delenv(var)
+
+
+def test_access_token_explains_an_empty_login(tmp_path, monkeypatch):
+    pu.REASONS.clear()
+    path = tmp_path / "creds.json"
+    path.write_text(json.dumps({"claudeAiOauth": {"accessToken": ""}}))
+    monkeypatch.setattr(pu.sys, "platform", "linux")
+    monkeypatch.setattr(pu, "CREDENTIALS_FILE", path)
+    assert pu.access_token() is None
+    assert pu.REASONS == [pu.NOT_SIGNED_IN]
+
+
+def test_fetch_api_names_the_http_status():
+    def unauthorized(request, timeout):
+        raise urllib.error.HTTPError(pu.USAGE_URL, 401, "Unauthorized", {}, None)
+
+    pu.REASONS.clear()
+    assert pu.fetch_api(token=lambda: "tok", opener=unauthorized) is None
+    assert "HTTP 401" in pu.describe(None)
+
+
+def test_describe_falls_back_to_the_generic_reason():
+    pu.REASONS.clear()
+    assert "neither the usage endpoint nor claude" in pu.describe(None)

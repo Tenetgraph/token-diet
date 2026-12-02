@@ -39,6 +39,16 @@ CREDENTIALS_FILE = Path.home() / ".claude" / ".credentials.json"
 API_TIMEOUT_S = 10
 WINDOWS = ("five_hour", "seven_day")
 
+#: Why each source failed on the last fetch, oldest first, so `status` can say what to fix
+#: instead of a bare "unavailable".
+REASONS = []
+NOT_SIGNED_IN = "the claude CLI is not signed in; run `claude` in a terminal and sign in with /login"
+
+
+def _fail(reason):
+    REASONS.append(reason)
+    return None
+
 
 def access_token():
     """Claude Code's OAuth access token: the macOS Keychain first, then the credentials file."""
@@ -52,14 +62,18 @@ def access_token():
                 text=True,
                 timeout=5,
             ).stdout
+        except subprocess.TimeoutExpired:
+            _fail("Keychain read timed out; macOS may be waiting for you to allow access")
         except (OSError, subprocess.SubprocessError):
             raw = ""
     if not raw and CREDENTIALS_FILE.exists():
         raw = CREDENTIALS_FILE.read_text(encoding="utf-8")
+    if not raw:
+        return _fail(NOT_SIGNED_IN)
     try:
-        return json.loads(raw)["claudeAiOauth"]["accessToken"] or None
+        return json.loads(raw)["claudeAiOauth"]["accessToken"] or _fail(NOT_SIGNED_IN)
     except (ValueError, KeyError, TypeError):
-        return None
+        return _fail("the claude CLI has no claude.ai login (signed in with an API key?)")
 
 
 def _api_window(bucket):
@@ -78,7 +92,7 @@ def fetch_api(token=access_token, opener=urllib.request.urlopen, timeout=API_TIM
     """The plan windows from Anthropic's usage endpoint, or None when it cannot answer."""
     secret = token()
     if not secret:
-        return None
+        return _fail("usage endpoint skipped: no access token") if not REASONS else None
     request = urllib.request.Request(
         USAGE_URL, headers={"Authorization": f"Bearer {secret}", "anthropic-beta": USAGE_BETA}
     )
@@ -86,17 +100,38 @@ def fetch_api(token=access_token, opener=urllib.request.urlopen, timeout=API_TIM
         # a fixed https URL
         with opener(request, timeout=timeout) as response:  # nosec B310
             data = json.load(response)
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
+    except urllib.error.HTTPError as err:
+        hint = " (login expired; run claude once to refresh it)" if err.code == 401 else ""
+        return _fail(f"usage endpoint returned HTTP {err.code}{hint}")
+    except (urllib.error.URLError, OSError) as err:
+        return _fail(f"usage endpoint unreachable ({getattr(err, 'reason', err)})")
+    except ValueError:
+        return _fail("usage endpoint returned a body that is not JSON")
     if not isinstance(data, dict):
-        return None
+        return _fail("usage endpoint returned an unexpected body")
     limits = {key: window for key in WINDOWS if (window := _api_window(data.get(key)))}
-    return limits or None
+    return limits or _fail("usage endpoint reported no usage figures")
 
 
 def fetch_any():
     """The endpoint first, because it is fast and covers every plan; the status line probe after."""
-    return fetch_api() or fetch()
+    REASONS.clear()
+    secret = access_token()
+    if not secret and _surely_signed_out():
+        # The probe runs the claude CLI, which reports rate limits only when signed in to a
+        # claude.ai plan, and that login is the token just found missing. Skip its 60s wait.
+        if os.environ.get("CLAUDE_CODE_DESKTOP_APP_VERSION"):
+            _fail("the Claude desktop app signs its own sessions in, so plan usage needs that separate CLI login")
+        return None
+    return fetch_api(token=lambda: secret) or fetch()
+
+
+def _surely_signed_out():
+    """True only when the CLI can have no login that access_token missed: an env token, another
+    config dir, or a Keychain read that timed out all leave the probe worth running."""
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("CLAUDE_CONFIG_DIR"):
+        return False
+    return NOT_SIGNED_IN in REASONS
 
 
 def fetch(claude="claude", timeout=TIMEOUT_S):
@@ -115,9 +150,14 @@ def fetch(claude="claude", timeout=TIMEOUT_S):
             finally:
                 os._exit(127)
         try:
-            return _drive(fd, log, timeout)
+            limits = _drive(fd, log, timeout)
         finally:
             _stop(pid, fd)
+        if limits:
+            return limits
+        if not _payloads(log):
+            return _fail(f"status line probe got no output from {claude!r}")
+        return _fail("claude reported no rate limits (it does only when signed in to a Pro, Max or Ultra plan)")
 
 
 def _payloads(log):
@@ -192,7 +232,8 @@ def _window(name, w):
 def describe(limits):
     """One status line for the plan windows."""
     if not limits:
-        return "  plan           unavailable (neither the usage endpoint nor claude reported limits)"
+        why = "; ".join(dict.fromkeys(REASONS)) or "neither the usage endpoint nor claude reported limits"
+        return f"  plan           unavailable ({why})"
     parts = [
         _window(label, limits[key]) for key, label in (("five_hour", "5h"), ("seven_day", "7d")) if limits.get(key)
     ]
