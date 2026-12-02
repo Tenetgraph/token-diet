@@ -561,6 +561,24 @@ def test_price_of_ignores_the_1m_suffix_and_prefers_the_longest_match():
     assert td.price_of("claude-opus-5[1m]", usage) == pytest.approx(25)
 
 
+def test_price_of_covers_fable_sonnet_4_and_early_opus_4():
+    usage = {"output_tokens": 1_000_000}
+    assert td.price_of("claude-fable-5-2", usage) == pytest.approx(40)
+    assert td.price_of("claude-fable-5-1", usage) == pytest.approx(50)
+    assert td.price_of("claude-fable-5", usage) == pytest.approx(50)
+    assert td.price_of("claude-sonnet-4-6", usage) == pytest.approx(15)
+    assert td.price_of("claude-opus-4-1-20250805", usage) == pytest.approx(75)
+    assert td.price_of("claude-opus-4-20250514", usage) == pytest.approx(75)
+    assert td.price_of("claude-opus-4-7", usage) == pytest.approx(25)
+
+
+def test_price_of_charges_long_haiku_5_5_prompts_the_higher_rate():
+    short = {"input_tokens": 50_000, "cache_read_input_tokens": 50_000, "output_tokens": 1_000}
+    long = {"input_tokens": 50_000, "cache_read_input_tokens": 50_001, "output_tokens": 1_000}
+    assert td.price_of("claude-haiku-5-5", short) == pytest.approx((50_000 * 0.10 + 50_000 * 0.01 + 1_000 * 0.50) / 1e6)
+    assert td.price_of("claude-haiku-5-5", long) == pytest.approx((50_000 * 0.50 + 50_001 * 0.05 + 1_000 * 2.50) / 1e6)
+
+
 def test_price_of_returns_none_for_an_unknown_model():
     assert td.price_of("claude-mystery-9", {"output_tokens": 10}) is None
 
