@@ -12,7 +12,7 @@ dev = ["ruff>=0.8", "pytest>=8", "bandit>=1.7"]
 package = false
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = [".", "src"]
 
 [tool.ruff]
 line-length = 120

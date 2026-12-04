@@ -15,5 +15,5 @@ jobs:
       - run: uv sync --group dev
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run bandit -r tokendiet.py planusage.py -q
+      - run: uv run bandit -r tokendiet.py src -q
       - run: uv run pytest -q

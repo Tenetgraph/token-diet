@@ -99,7 +99,38 @@ The plugin needs Claude Code's hooks and plugin commands. It works anywhere Clau
 | Conductor | Yes | Each workspace runs Claude Code, so every workspace session is in the experiment |
 | Claude Cowork (Claude Desktop) | Yes | Installed from a `.plugin` file, with its own state and report. See [Claude Cowork](#claude-cowork) |
 | Claude Code on the web (claude.ai/code) | No | Sessions run on a remote machine without the local `~/.claude` |
-| Claude Desktop chat mode | No | It has no hooks. [`desktop/`](desktop/README.md) has a paste-in version of the directive |
+| Claude Desktop chat mode | No | It has no hooks. See [Claude Desktop chat mode](#claude-desktop-chat-mode) for a paste-in version of the directive |
+
+### Claude Desktop chat mode
+
+Chat mode can't run the plugin. It has no hooks, an installed extension can't inject
+instructions or read token counts, and the MCP `instructions` field is stored but never
+read ([claude-code#43749](https://github.com/anthropics/claude-code/issues/43749)). So
+there is nothing to automate and nothing to measure.
+
+Setting the directive by hand works instead:
+
+- To apply it to every conversation, paste the text below into **Settings → Profile →
+  personal preferences**.
+- To apply it only when chosen, use **Style selector → Create style**, paste it as the
+  instructions, and name the style "Concise".
+
+```
+Keep responses token-efficient:
+
+- Answer directly. No preamble, no restating my question back to me.
+- Don't summarize what you just said at the end of a response.
+- Give me the answer first. Add reasoning only if I ask for it or if the
+  answer is genuinely contestable.
+- Skip caveats unless they would change my decision.
+- Don't offer unsolicited alternatives, follow-up suggestions, or next steps.
+- Don't re-explain context I gave you in my own message.
+- For factual questions, two sentences beats two paragraphs.
+- Match length to the question. A yes/no question gets a yes or no.
+```
+
+This version is unmeasured: chat mode exposes no token counts, so there is no experiment
+to tell whether it helped.
 
 ## Commands
 
@@ -184,10 +215,26 @@ rm -rf ~/.claude/token-diet
 ```
 uv sync --group dev
 uv run ruff check . && uv run ruff format --check .
-uv run bandit -r tokendiet.py -q
+uv run bandit -r tokendiet.py src -q
 uv run pytest -q
 ```
 
-All logic lives in `tokendiet.py`. The directive text is `prompts/directive.md`.
+`tokendiet.py` is the entrypoint that hooks and commands run. The code lives in
+`src/token_diet/`:
+
+| Module | What it holds |
+|---|---|
+| `cli.py` | Argument handling, command dispatch, stdin and stdout |
+| `experiment.py` | Treatment assignment, cost baselines, the mode and saved settings |
+| `hooks.py` | Hook events, directive injection, compaction, the compact nudge and the handoff |
+| `transcripts.py` | Transcript reads, token totals and call pricing |
+| `report.py` | Session scanning, per-arm comparisons, savings estimates and the report |
+| `status.py` | The rolling usage window and the status lines |
+| `packaging.py` | The Cowork `.plugin` archive |
+| `plan_usage.py` | Credentials, the usage endpoint, the cache and the fallback choice |
+| `plan_probe.py` | The interactive `claude` fallback and its process lifecycle |
+| `common.py` | Paths, state and formatting shared by the others |
+
+The directive text is `prompts/directive.md`.
 
 Licensed Apache-2.0. Built by [TenetGraph](https://tenetgraph.ai).
