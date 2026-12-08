@@ -16,6 +16,9 @@ TREATED_SHARE = 0.6
 #: "experiment" splits sessions into treated and control; "always" treats every session;
 #: "off" makes the hooks do nothing.
 MODES = ("experiment", "always", "off")
+#: Whether treated sessions get the conciseness directive. Off unless the user turns it on.
+REDUCE_OUTPUT = False
+SWITCH = {"on": True, "off": False}
 
 
 def directive():
@@ -134,12 +137,33 @@ def parse_tokens(text):
     return value
 
 
+def packaged(key):
+    """A setting baked into this install's defaults.json, or None."""
+    try:
+        return json.loads((common.PLUGIN_ROOT / "defaults.json").read_text(encoding="utf-8")).get(key)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def packaged_compact_at():
     """The threshold baked into this install's defaults.json, as text, or None."""
-    try:
-        return str(json.loads((common.PLUGIN_ROOT / "defaults.json").read_text(encoding="utf-8"))["compact_at"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    value = packaged("compact_at")
+    return None if value is None else str(value)
+
+
+def reduce_output():
+    """The saved setting, then the package default, then REDUCE_OUTPUT."""
+    saved = common.state_dir() / "reduce_output.txt"
+    value = SWITCH.get(saved.read_text(encoding="utf-8").strip()) if saved.exists() else None
+    if value is None:
+        value = packaged("reduce_output")
+    return value if isinstance(value, bool) else REDUCE_OUTPUT
+
+
+def save_reduce_output(value):
+    if value not in SWITCH:
+        raise ValueError("reduce-output must be on or off")
+    (common.state_dir() / "reduce_output.txt").write_text(value + "\n", encoding="utf-8")
 
 
 def compact_at():

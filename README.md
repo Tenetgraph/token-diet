@@ -2,8 +2,9 @@
 
 A Claude plugin that cuts token spend and measures whether the cut was real. It is intentionally very simple and requires you to configure nothing. The default mode, "experiment", runs an experiment where only some sessions get the token-saving commands. This allows you to see token savings after you run somewhere between 8 and 10 sessions. Once you are convinced, change the mode to "always" to apply the token-savings to all future sessions. Note that the Cowork version does not split into experiment and control. This only applies to the Claude Code CLI or an IDE environment.
 
-- Treated sessions get a short conciseness directive on every prompt, and are compacted
-when resumed with a large context.
+- Treated sessions are compacted when resumed with a large context.
+- With `/token-diet:reduce-output on`, treated sessions also get a short conciseness
+  directive on every prompt. It is off by default.
 - Control sessions get neither.
 - `/token-diet` compares the two arms on your own sessions.
 
@@ -140,6 +141,8 @@ to tell whether it helped.
 | `/token-diet:status` | Shows plan usage, this session's live context, arm and spend, and every session's spend in the last five hours. Flags calls that ran an older, more expensive Opus model |
 | `/token-diet:mode` | Shows the current mode |
 | `/token-diet:mode always` | Treats every session and adds no new sessions to the experiment |
+| `/token-diet:reduce-output` | Shows whether treated sessions get the conciseness directive |
+| `/token-diet:reduce-output on` | Adds the directive to every prompt in a treated session. `off`, the default, adds it to none. It is saved in `~/.claude/token-diet`. In Cowork it also builds a new plugin file to upload |
 | `/token-diet:mode off` | Turns the plugin off: no directive, no compaction and no nudge. The report and status still work |
 | `/token-diet:mode experiment` | Resumes the treated-versus-control split. This is the default |
 | `/token-diet:compact-at` | Shows the context size at which treated sessions compact on resume |
@@ -188,7 +191,7 @@ These run from the hooks, with no command.
 
 | Behaviour | Applies to | Setting |
 |---|---|---|
-| Conciseness directive on every prompt | Treated sessions | Text in `prompts/directive.md` |
+| Conciseness directive on every prompt | Treated sessions, when reduce-output is on | `/token-diet:reduce-output`. Text in `prompts/directive.md` |
 | `/compact` on resume or fork once context reaches 200K | Treated sessions | `/token-diet:compact-at`, or `TOKEN_DIET_COMPACT_AT`, which overrides it |
 | One-line nudge to run `/compact` at 400K context, then every further 100K | All sessions | `TOKEN_DIET_NUDGE_AT`, `TOKEN_DIET_NUDGE_STEP` |
 | Handoff of the last 3 requests and the last 15 edited files across any compaction | Treated sessions | Capped at 6,000 characters |

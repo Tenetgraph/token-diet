@@ -140,7 +140,9 @@ def render(rows):
     arms = {a: [r for r in rows if r["arm"] == a] for a in ("treated", "control")}
     unit = {a: _cost_per_prompt(arms[a]) for a in arms}
     priced = unit["treated"] is not None and bool(unit["control"])
-    out = [f"Token Diet — {len(rows)} session(s), directive d:{version}\n"]
+    reduce = experiment.reduce_output()
+    label = f"directive d:{version}" if reduce else "reduce-output off"
+    out = [f"Token Diet — {len(rows)} session(s), {label}\n"]
     if priced:
         out.append(_savings(unit["treated"], unit["control"], all_prompts))
     out += _session_table(arms, rows)
@@ -150,6 +152,7 @@ def render(rows):
 
 def _session_table(arms, rows):
     fmt = common.fmt
+    reduce = experiment.reduce_output()
     out = [
         f"  {'session':<9}{'arm':<9}{'prompts':>8}{'output':>9}{'cache rd':>10}{'cache cr':>10}"
         f"{'context':>9}{'comp':>6}{'cost':>9}"
@@ -158,7 +161,7 @@ def _session_table(arms, rows):
     for r in sorted(shown, key=lambda r: (r["arm"], -(r.get("prompts") or 0))):
         spent = r.get("priced_usd") or r.get("cost_usd")
         cost = f"${spent:.2f}" if spent else "-"
-        flag = "" if r["arm"] == "control" or r.get("injected") else " !"
+        flag = "" if not reduce or r["arm"] == "control" or r.get("injected") else " !"
         out.append(
             f"  {r['sid']:<9}{r['arm']:<9}{r.get('prompts') or 0:>8}{fmt(r['out']):>9}"
             f"{fmt(r['rd']):>10}{fmt(r['cre']):>10}{fmt(r.get('ctx') or 0):>9}"
@@ -170,7 +173,7 @@ def _session_table(arms, rows):
         f"\n  cache rd sums reads over every call; context is the live window now."
         f"\n  Treated sessions compact on resume once context reaches {fmt(experiment.compact_at())}."
     )
-    if any(r["arm"] == "treated" and not r.get("injected") for r in rows):
+    if reduce and any(r["arm"] == "treated" and not r.get("injected") for r in rows):
         out.append("\n  ! treated session where the directive never reached the model")
     return out
 

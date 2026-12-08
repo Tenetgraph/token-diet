@@ -65,7 +65,7 @@ def _session_start(event, session_id):
 def _user_prompt(event, session_id):
     experiment.ensure_installed_at()
     parts = []
-    if experiment.is_treated(session_id, assign=True):
+    if experiment.is_treated(session_id, assign=True) and experiment.reduce_output():
         parts.append(experiment.directive()[0])
     nudge = compact_nudge(session_id, event.get("transcript_path") or "")
     if nudge:
