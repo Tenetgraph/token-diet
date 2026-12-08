@@ -122,6 +122,7 @@ def test_arm_of_never_creates_an_assignment():
 
 
 def test_treated_session_gets_the_directive_on_every_prompt(monkeypatch, capsys):
+    experiment.save_reduce_output("on")
     out = run_hook(
         monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": pick("treated"), "prompt": "x"}
     )
@@ -537,6 +538,7 @@ def test_report_says_when_one_arm_is_missing():
 
 def test_report_flags_a_treated_session_the_directive_missed():
     install()
+    experiment.save_reduce_output("on")
     out = report.render([row("treated", injected=False), row("control")])
     assert "never reached the model" in out
 
@@ -652,6 +654,7 @@ def test_nudge_reaches_a_control_session(monkeypatch, capsys):
 
 
 def test_treated_session_gets_directive_and_nudge_together(monkeypatch, capsys):
+    experiment.save_reduce_output("on")
     sid = pick("treated")
     ctx = json.loads(nudge_hook(monkeypatch, capsys, sid, hooks.NUDGE_AT + 1))["hookSpecificOutput"][
         "additionalContext"
@@ -692,6 +695,7 @@ def test_set_mode_persists_and_rejects_unknown_values():
 
 
 def test_always_mode_treats_every_session_without_assigning_an_arm(monkeypatch, capsys):
+    experiment.save_reduce_output("on")
     experiment.set_mode("always")
     for i in range(4):
         out = run_hook(
@@ -703,6 +707,7 @@ def test_always_mode_treats_every_session_without_assigning_an_arm(monkeypatch, 
 
 def test_always_mode_treats_a_session_previously_assigned_control(monkeypatch, capsys):
     sid = pick("control")
+    experiment.save_reduce_output("on")
     experiment.set_mode("always")
     out = run_hook(monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": sid, "prompt": "x"})
     assert json.loads(out)["hookSpecificOutput"]["additionalContext"].startswith(transcripts.INJECTED_MARKER)
@@ -919,10 +924,10 @@ def test_resume_compacts_at_the_saved_threshold(monkeypatch, capsys):
 def test_package_bakes_the_threshold_into_the_plugin_file(tmp_path):
     cli.cmd_compact_at(["150k"])
     dest = tmp_path / "token-diet.plugin"
-    packaging.build_package(dest, experiment.compact_at())
+    packaging.build_package(dest, experiment.compact_at(), experiment.reduce_output())
     with zipfile.ZipFile(dest) as zf:
         names = set(zf.namelist())
-        assert json.loads(zf.read("defaults.json")) == {"compact_at": 150_000}
+        assert json.loads(zf.read("defaults.json")) == {"compact_at": 150_000, "reduce_output": False}
     assert {".claude-plugin/plugin.json", "hooks/hooks.json", "tokendiet.py", "commands/compact-at.md"} <= names
     assert not any("__pycache__" in n or n.endswith(".test.ts") or n.startswith("tests/") for n in names)
 
@@ -936,7 +941,7 @@ def test_compact_at_in_cowork_builds_a_plugin_file_in_outputs(tmp_path, monkeypa
     cli.cmd_compact_at(["150k"])
     assert "Install it in Cowork" in capsys.readouterr().out
     with zipfile.ZipFile(outputs / "token-diet.plugin") as zf:
-        assert json.loads(zf.read("defaults.json")) == {"compact_at": 150_000}
+        assert json.loads(zf.read("defaults.json"))["compact_at"] == 150_000
 
 
 def test_compact_at_outside_cowork_builds_nothing(tmp_path, monkeypatch, capsys):
@@ -995,3 +1000,53 @@ def test_entrypoint_runs_the_cli_from_the_plugin_root(tmp_path):
         [sys.executable, str(root / "tokendiet.py"), "mode"], capture_output=True, text=True, env=env, cwd=tmp_path
     )
     assert done.returncode == 0 and "Token Diet mode is experiment" in done.stdout
+
+
+# --- reduce-output ---
+
+
+def test_treated_session_gets_no_directive_by_default(monkeypatch, capsys):
+    out = run_hook(
+        monkeypatch, capsys, {"hook_event_name": "UserPromptSubmit", "session_id": pick("treated"), "prompt": "x"}
+    )
+    assert out == ""
+
+
+def test_reduce_output_command_turns_the_directive_on_and_off(capsys):
+    cli.cmd_reduce_output([])
+    assert "off" in capsys.readouterr().out
+    cli.cmd_reduce_output(["on"])
+    assert "is on" in capsys.readouterr().out
+    assert experiment.reduce_output() is True
+    cli.cmd_reduce_output(["off"])
+    assert experiment.reduce_output() is False
+
+
+def test_reduce_output_command_rejects_a_bad_value():
+    with pytest.raises(SystemExit):
+        cli.cmd_reduce_output(["maybe"])
+    assert experiment.reduce_output() is False
+
+
+def test_reduce_output_packaged_default_applies_when_nothing_is_saved(tmp_path, monkeypatch):
+    (tmp_path / "defaults.json").write_text(json.dumps({"compact_at": 120_000, "reduce_output": True}))
+    monkeypatch.setattr(common, "PLUGIN_ROOT", tmp_path)
+    assert experiment.reduce_output() is True
+    experiment.save_reduce_output("off")
+    assert experiment.reduce_output() is False
+
+
+@pytest.mark.parametrize("entrypoint", common.COWORK_ENTRYPOINTS)
+def test_reduce_output_in_cowork_bakes_the_setting_into_a_plugin_file(tmp_path, monkeypatch, capsys, entrypoint):
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", entrypoint)
+    monkeypatch.setattr(packaging, "cowork_outputs", lambda: tmp_path)
+    cli.cmd_reduce_output(["on"])
+    with zipfile.ZipFile(tmp_path / "token-diet.plugin") as zf:
+        assert json.loads(zf.read("defaults.json"))["reduce_output"] is True
+
+
+def test_report_header_says_reduce_output_is_off_and_flags_nothing():
+    install()
+    out = report.render([row("treated", injected=False), row("control")])
+    assert "reduce-output off" in out.splitlines()[0]
+    assert "never reached the model" not in out

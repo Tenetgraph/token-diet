@@ -1,6 +1,6 @@
 {
   "name": "token-diet",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "Nudges Claude Code to be concise, then A/B tests your own sessions (60% treated, 40% control) to show whether it actually cut your token spend.",
   "author": {
     "name": "TenetGraph",

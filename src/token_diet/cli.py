@@ -20,6 +20,7 @@ def main(argv=None):
     commands = {
         "mode": lambda: cmd_mode(rest),
         "compact-at": lambda: cmd_compact_at(rest),
+        "reduce-output": lambda: cmd_reduce_output(rest),
         "package": lambda: cmd_package(rest),
         "hook": cmd_hook,
         "status": lambda: print(status.status_text()),
@@ -55,9 +56,11 @@ def cmd_mode(args):
 def cmd_package(args):
     dest = Path(args[0] if args else "token-diet.plugin").resolve()
     threshold = experiment.compact_at()
-    packaging.build_package(dest, threshold)
+    reduce = experiment.reduce_output()
+    packaging.build_package(dest, threshold, reduce)
     print(
-        f"Built {dest} with compaction at {common.fmt(threshold)}. Install it in Cowork to replace the current plugin."
+        f"Built {dest} with compaction at {common.fmt(threshold)} and reduce-output {'on' if reduce else 'off'}."
+        " Install it in Cowork to replace the current plugin."
     )
 
 
@@ -73,6 +76,23 @@ def cmd_compact_at(args):
     if os.environ.get("TOKEN_DIET_COMPACT_AT"):
         print("TOKEN_DIET_COMPACT_AT is set and overrides the saved value.")
     if args and common.in_cowork() and experiment.packaged_compact_at() != str(current):
+        # Cowork wipes saved state between sessions, so the setting must travel inside the plugin file.
+        cmd_package([str(packaging.cowork_outputs() / "token-diet.plugin")])
+        print("Until you install it, the new value applies to this session only.")
+
+
+def cmd_reduce_output(args):
+    if args:
+        try:
+            experiment.save_reduce_output(args[0])
+        except ValueError as exc:
+            sys.exit(f"Token Diet: {exc}")
+    on = experiment.reduce_output()
+    if on:
+        print("Token Diet reduce-output is on: treated sessions get the conciseness directive on every prompt.")
+    else:
+        print("Token Diet reduce-output is off: no session gets the conciseness directive. Compaction is unchanged.")
+    if args and common.in_cowork() and experiment.packaged("reduce_output") is not on:
         # Cowork wipes saved state between sessions, so the setting must travel inside the plugin file.
         cmd_package([str(packaging.cowork_outputs() / "token-diet.plugin")])
         print("Until you install it, the new value applies to this session only.")

@@ -16,8 +16,8 @@ def cowork_outputs():
     return next((d for d in COWORK_OUTPUTS if d.is_dir()), Path.cwd())
 
 
-def build_package(dest, threshold):
-    """Zip the plugin with the threshold baked into defaults.json."""
+def build_package(dest, threshold, reduce_output):
+    """Zip the plugin with the settings baked into defaults.json."""
     root = common.PLUGIN_ROOT
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
         for name in PACKAGE_PATHS:
@@ -28,4 +28,4 @@ def build_package(dest, threshold):
                 if "__pycache__" in rel.parts or f.name == ".DS_Store" or f.name.endswith(".test.ts"):
                     continue
                 zf.write(f, rel.as_posix())
-        zf.writestr("defaults.json", json.dumps({"compact_at": threshold}) + "\n")
+        zf.writestr("defaults.json", json.dumps({"compact_at": threshold, "reduce_output": reduce_output}) + "\n")
