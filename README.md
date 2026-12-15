@@ -8,6 +8,8 @@ A Claude plugin that cuts token spend and measures whether the cut was real. It 
 - Control sessions get neither.
 - `/token-diet` compares the two arms on your own sessions.
 
+Token Diet is an unofficial community plugin, not made or endorsed by Anthropic. Its plan usage figures come from an undocumented Anthropic endpoint, so they may stop working without notice.
+
 ## Install
 
 Requires `python3` on the `PATH` that Claude Code runs hooks with. macOS and most Linux distributions include it. There are no other dependencies.
@@ -182,6 +184,8 @@ The endpoint is undocumented and can change. It answers for every plan, Team inc
 - If the endpoint cannot answer, plan usage comes from a short interactive `claude`
 session that sends one tiny prompt. That works only on Pro, Max and Ultra plans, and
 needs the `claude` CLI on `PATH`.
+- On macOS the login is read from the Keychain, so the first read may show a Keychain prompt asking to allow access to "Claude Code-credentials".
+- The fallback session runs on Haiku and counts toward the plan's usage like any other prompt.
 - The result is cached for five minutes. Set `TOKEN_DIET_NO_PLAN=1` to skip it.
 - Cowork holds the login itself, so its status links to claude.ai's usage page instead.
 
@@ -199,7 +203,7 @@ These run from the hooks, with no command.
 
 ## Privacy
 
-Local, except for plan usage. The only thing the plugin sends off the machine is the plan usage request: Claude Code's login token goes to `api.anthropic.com`, the same service Claude Code already sends it to. Nothing about sessions goes with it.
+Local, except for plan usage. The only thing the plugin sends off the machine is the plan usage request: Claude Code's login token goes to `api.anthropic.com`, the same service Claude Code already sends it to. Nothing about sessions goes with it. The token is never logged or written to disk.
 
 - State lives in `~/.claude/token-diet/`.
 - Session ids are SHA-256 hashed before storage. The report records only counts, with no prompts, file contents, file paths or project names.

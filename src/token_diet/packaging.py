@@ -7,7 +7,7 @@ from pathlib import Path
 from . import common
 
 #: What a plugin package holds, relative to the plugin root.
-PACKAGE_PATHS = (".claude-plugin", "commands", "hooks", "prompts", "src", "tokendiet.py", "README.md")
+PACKAGE_PATHS = (".claude-plugin", "commands", "hooks", "prompts", "src", "tokendiet.py", "README.md", "LICENSE")
 #: Folders whose files Cowork offers the user for download, most preferred first.
 COWORK_OUTPUTS = (Path("/mnt/user-data/outputs"), Path("/mnt/attach/outputs"))
 
