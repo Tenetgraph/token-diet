@@ -1050,3 +1050,48 @@ def test_report_header_says_reduce_output_is_off_and_flags_nothing():
     out = report.render([row("treated", injected=False), row("control")])
     assert "reduce-output off" in out.splitlines()[0]
     assert "never reached the model" not in out
+
+
+def test_reset_drops_every_assignment_and_restarts_the_clock():
+    install(hours_ago=48)
+    pick("treated")
+    experiment.reset()
+    assert experiment.assignments() == {}
+    assert datetime.now(timezone.utc) - experiment.installed_at() < timedelta(minutes=1)
+
+
+def test_reset_archives_the_old_assignments():
+    install()
+    sid = pick("treated")
+    archived = experiment.reset()
+    assert common.sid_hash(sid) in (archived / "arms.jsonl").read_text(encoding="utf-8")
+
+
+def test_reset_keeps_the_saved_settings():
+    experiment.set_mode("always")
+    experiment.save_compact_at(150_000)
+    experiment.save_reduce_output("on")
+    experiment.reset()
+    assert (experiment.mode(), experiment.compact_at(), experiment.reduce_output()) == ("always", 150_000, True)
+
+
+def test_a_session_resumed_after_reset_counts_only_new_spend(tmp_path):
+    install()
+    session_file(tmp_path, "old", [assistant(500, sid="old")])
+    experiment.assign_arm("old")
+    experiment.reset()
+    path = session_file(tmp_path, "old", [assistant(500, sid="old")])
+    experiment.assign_arm("old")
+    with open(path, "a", encoding="utf-8") as fh:
+        for rec in (assistant(9, sid="old", mid="m2"), assistant(70, sid="old", mid="m3")):
+            fh.write(json.dumps(rec) + "\n")
+    # parse skips the line the offset lands in, so only the last record counts.
+    assert [r["out"] for r in report.scan()] == [70]
+
+
+def test_reset_command_reports_where_the_old_data_went(capsys):
+    install()
+    pick("treated")
+    cli.main(["reset"])
+    out = capsys.readouterr().out
+    assert "reset" in out.lower() and "archive" in out

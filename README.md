@@ -147,6 +147,7 @@ to tell whether it helped.
 | `/token-diet:reduce-output on` | Adds the directive to every prompt in a treated session. `off`, the default, adds it to none. It is saved in `~/.claude/token-diet`. In Cowork it also builds a new plugin file to upload |
 | `/token-diet:mode off` | Turns the plugin off: no directive, no compaction and no nudge. The report and status still work |
 | `/token-diet:mode experiment` | Resumes the treated-versus-control split. This is the default |
+| `/token-diet:reset` | Starts the experiment over. Each session, new or resumed, is measured from its next prompt only. The old data moves to `~/.claude/token-diet/archive/`, and settings are kept |
 | `/token-diet:compact-at` | Shows the context size at which treated sessions compact on resume |
 | `/token-diet:compact-at 150k` | Sets that size, between 10k and 1M. It is saved in `~/.claude/token-diet` and survives plugin updates. In Cowork it also builds a new plugin file to upload |
 
@@ -211,7 +212,7 @@ Local, except for plan usage. The only thing the plugin sends off the machine is
 
 ## Uninstall
 
-To pause it without uninstalling, run `/token-diet:mode off`. To remove it, disable or remove the plugin from the `/plugin` menu. To delete its data and reset the experiment:
+To pause it without uninstalling, run `/token-diet:mode off`. To remove it, disable or remove the plugin from the `/plugin` menu. To start the experiment over and keep the settings, run `/token-diet:reset`. To delete all its data:
 
 ```
 rm -rf ~/.claude/token-diet

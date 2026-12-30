@@ -195,3 +195,26 @@ def ensure_installed_at():
     path = common.state_dir() / "installed_at.txt"
     if not path.exists():
         path.write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"), encoding="utf-8")
+
+
+#: Experiment data a reset moves aside. Settings (mode, compact-at, reduce-output) stay.
+RESET_FILES = ("arms.jsonl", "session_starts.jsonl")
+
+
+def reset():
+    """Start the experiment over and return the folder the old data was moved to.
+
+    Every session, old or new, is assigned afresh on its next prompt, with its
+    offset at that point, so only spend after the reset is measured.
+    """
+    state = common.state_dir()
+    now = datetime.now(timezone.utc)
+    archive = state / "archive" / now.strftime("%Y%m%dT%H%M%S%fZ")
+    archive.mkdir(parents=True)
+    for name in RESET_FILES:
+        if (state / name).exists():
+            (state / name).rename(archive / name)
+    # Derived from the assignments, so it would replay the old rows.
+    (state / "cache.json").unlink(missing_ok=True)
+    (state / "installed_at.txt").write_text(now.isoformat(timespec="seconds"), encoding="utf-8")
+    return archive
