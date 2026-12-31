@@ -22,6 +22,7 @@ def main(argv=None):
         "compact-at": lambda: cmd_compact_at(rest),
         "reduce-output": lambda: cmd_reduce_output(rest),
         "package": lambda: cmd_package(rest),
+        "reset": cmd_reset,
         "hook": cmd_hook,
         "status": lambda: print(status.status_text()),
         "plan-json": cmd_plan_json,
@@ -37,6 +38,14 @@ def cmd_hook():
             print(json.dumps(out))
     except Exception:  # nosec B110 # a measurement hook must never break the user's session
         pass
+
+
+def cmd_reset():
+    archive = experiment.reset()
+    print(
+        "Token Diet experiment reset. Sessions are measured from their next prompt on,"
+        f" so earlier spend is left out. The old data is in the archive at {archive}."
+    )
 
 
 def cmd_plan_json():
